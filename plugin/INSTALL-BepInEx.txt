@@ -31,9 +31,10 @@ Hotkey: F1 God Mode, F2 Stamina, F3 Hunger, F4 Thirst, F5 Sanity,
 F6 Armor, F7 Fly (Space naik, LeftCtrl/C turun), F8 Build No Resource,
 F9 Instant Build (keduanya flag BuildHack game yang sama - salah satu
 ON saja sudah mengaktifkan keduanya, seperti 'buildhack on'),
-F10 Add Item terpilih: atur Items.AddItemId (mis. 57=Stick) dan
-Items.AddItemAmount (0=penuh seperti console additem) di file config
-jovanrgb.theforesttrainer.cfg, lalu tekan F10 in-game.
+F10 Add Item terpilih: atur Items.AddItemId (mis. 57=Stick) atau
+Items.AddItemName (mis. katana / crafted bow, didahulukan dari ID),
+dan Items.AddItemAmount (0=penuh seperti console additem) di file
+config jovanrgb.theforesttrainer.cfg, lalu tekan F10 in-game.
 Tutup console
 developer game (F1 di game) sebelum memakai hotkey di atas agar tidak
 bentrok. Aktif/nonaktif juga bisa lewat config (bagian [Toggles]).

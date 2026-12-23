@@ -128,10 +128,17 @@ game `additem <itemId>`:
   di `BepInEx/config/jovanrgb.theforesttrainer.cfg`, lalu tekan **`F10`**
   in-game. Amount `0` = penuh seperti console `additem` (100000, game
   yang membatasi sesuai storage). Nama item divalidasi dari database
-  game (`ItemDatabase`) dan ditulis ke log.
+  game (`ItemDatabase`) dan ditulis ke log. **Pakai nama juga bisa**:
+  isi `Items.AddItemName` (mis. `katana` atau `crafted bow`, tidak
+  case-sensitive) — nama didahulukan dari ID dan diresolve ke ID lewat
+  `ItemDatabase.ItemIdByName` game. Kosongkan untuk memakai ID.
 - **Trainer external**: panel **ADD ITEM** berisi dropdown ±230 item
-  (nama + ID, dari tabel publik commands.gg/theforest/items). Pilih item,
-  tick **"Dev console aktif"**, klik **Add Item**. Trainer akan focus ke
+  (nama + ID, dari tabel publik commands.gg/theforest/items). Pilih item
+  berdasarkan namanya, tick **"Dev console aktif"**, klik **Add Item** —
+  secara default trainer mengirim ID, tapi dengan checkbox
+  **"Kirim pakai nama"** ia mengirim nama itemnya (console game memang
+  menerima `additem <itemName|itemId>`, termasuk nama multi-kata).
+  Trainer akan focus ke
   window game, membuka dev console, mengetik `additem <id>`, Enter, lalu
   menutup console. Syaratnya sama seperti memakai console sendiri:
   *Options > Gameplay = Allow Cheats ON* dan ketik `developermodeon`

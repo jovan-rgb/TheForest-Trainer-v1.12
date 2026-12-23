@@ -21,7 +21,7 @@ using UnityEngine;
 
 namespace TheForestTrainer
 {
-    [BepInPlugin("jovanrgb.theforesttrainer", "The Forest Trainer (BepInEx)", "1.12.5")]
+    [BepInPlugin("jovanrgb.theforesttrainer", "The Forest Trainer (BepInEx)", "1.12.6")]
     public class TheForestTrainerPlugin : BaseUnityPlugin
     {
         // ---------- config ----------
@@ -30,6 +30,7 @@ namespace TheForestTrainer
         private ConfigEntry<float> _godVal, _staminaVal, _hungerVal, _thirstVal, _sanityVal, _armorVal;
         private ConfigEntry<float> _flySpeed;
         private ConfigEntry<int> _addItemId, _addItemAmount;
+        private ConfigEntry<string> _addItemName;
 
         // ---------- reflection caches ----------
         private Type _inputType, _keyCodeType, _statsType, _charControllerType;
@@ -55,7 +56,7 @@ namespace TheForestTrainer
         // Add Item (selectable by ID in config, F10 to add)
         private FieldInfo _inventoryField;
         private Type _playerInvType, _itemDbType;
-        private MethodInfo _addItemMethod, _itemByIdMethod;
+        private MethodInfo _addItemMethod, _itemByIdMethod, _itemIdByNameMethod;
 
         private Transform _playerRoot;
         private Component _charController;
@@ -116,6 +117,9 @@ namespace TheForestTrainer
                 "Item ID to add when pressing F10 (57=Stick). Full ID list: https://commands.gg/theforest/items");
             _addItemAmount = Config.Bind("Items", "AddItemAmount", 0,
                 "Amount to add; 0 = fill to max like the dev-console additem command (game caps it to storage)");
+            _addItemName = Config.Bind("Items", "AddItemName", "",
+                "Optional item NAME to add with F10 instead of AddItemId, e.g. katana or crafted bow (case-insensitive, "
+                + "resolved through the game's ItemDatabase). Leave empty to use AddItemId.");
 
             Logger.LogInfo("The Forest Trainer (BepInEx) loaded.");
             Logger.LogInfo("Hotkeys: F1 God, F2 Stamina, F3 Hunger, F4 Thirst, F5 Sanity, F6 Armor, F7 Fly, F8 Build No Resource, F9 Instant Build, F10 Add Item (Items.AddItemId in config).");
@@ -447,9 +451,40 @@ namespace TheForestTrainer
             catch (Exception) { return null; }  // invalid ID: ItemById throws
         }
 
+        private int ResolveItemIdByName(string name)
+        {
+            if (_itemDbType == null) _itemDbType = FindTypeByName("ItemDatabase");
+            if (_itemDbType == null) return 0;
+            if (_itemIdByNameMethod == null)
+                _itemIdByNameMethod = _itemDbType.GetMethod("ItemIdByName",
+                    BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic,
+                    null, new[] { typeof(string) }, null);
+            if (_itemIdByNameMethod == null) return 0;
+            try
+            {
+                object r = _itemIdByNameMethod.Invoke(null, new object[] { name });
+                return r is int ? (int)r : 0;  // game returns 0 when the name is not found
+            }
+            catch (Exception) { return 0; }
+        }
+
         private void AddConfiguredItem()
         {
             int id = _addItemId != null ? _addItemId.Value : 57;
+            string cfgName = _addItemName != null ? (_addItemName.Value ?? "").Trim() : "";
+            if (cfgName.Length > 0)
+            {
+                // Name wins over ID when set - same dual behaviour as the
+                // dev-console `additem <itemName|itemId>` command.
+                int byName = ResolveItemIdByName(cfgName);
+                if (byName <= 0)
+                {
+                    Logger.LogWarning("AddItem: item name '" + cfgName + "' not found in ItemDatabase - "
+                        + "check spelling (see https://commands.gg/theforest/items), or clear AddItemName to use AddItemId.");
+                    return;
+                }
+                id = byName;
+            }
             int amount = _addItemAmount != null ? _addItemAmount.Value : 0;
             if (amount <= 0) amount = 100000;  // dev-console additem fills to storage cap
 

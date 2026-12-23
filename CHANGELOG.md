@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.12.6
+
+- **Add Item pakai nama**: plugin BepInEx kini mendukung
+  `Items.AddItemName` (didahulukan dari `AddItemId`, diresolve via
+  `ItemDatabase.ItemIdByName`); trainer external mendapat checkbox
+  "Kirim pakai nama" sehingga command yang diketik ke dev console
+  memakai nama item (multi-kata pun jalan, parser console menggabungkan
+  ulang argumennya) alih-alih ID.
+
 ## v1.12.5
 
 - **Add Item (bisa pilih item)**: plugin BepInEx — config

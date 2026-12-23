@@ -68,7 +68,8 @@ enum CtrlId {
     IDC_TOGGLEFLY,
     IDC_ITEMCOMBO,
     IDC_CONSOLECHK,
-    IDC_ADDITEMBTN
+    IDC_ADDITEMBTN,
+    IDC_USEITEMNAMECHK
 };
 
 // ---------------------------------------------------------------- state
@@ -131,6 +132,7 @@ static HWND g_flySpeedEdit = nullptr;
 static HWND g_flyToggleBtn = nullptr;
 static HWND g_itemCombo = nullptr;
 static HWND g_consoleChk = nullptr;
+static HWND g_useNameChk = nullptr;
 static std::atomic<bool> g_consoleTyping{false};  // pauses hotkeys while typing additem
 
 static HANDLE g_proc = nullptr;
@@ -1226,7 +1228,7 @@ static void TypeCharConsole(char c) {
     Sleep(35);
 }
 
-static void AddItemViaConsole(int itemId, const std::string& itemName) {
+static void AddItemViaConsole(int itemId, const std::string& itemName, bool useName) {
     if (!g_proc) { Log("[Item] Not attached to the game yet."); return; }
     if (g_consoleTyping.load()) { Log("[Item] Already sending a command..."); return; }
     if (!g_consoleChk || SendMessageA(g_consoleChk, BM_GETCHECK, 0, 0) != BST_CHECKED) {
@@ -1236,7 +1238,7 @@ static void AddItemViaConsole(int itemId, const std::string& itemName) {
     HWND game = FindGameWindow();
     if (!game) { Log("[Item] Game window not found."); return; }
     g_consoleTyping.store(true);
-    std::thread([game, itemId, itemName]() {
+    std::thread([game, itemId, itemName, useName]() {
         SetForegroundWindow(game);
         Sleep(350);
         if (GetForegroundWindow() != game) {
@@ -1246,7 +1248,9 @@ static void AddItemViaConsole(int itemId, const std::string& itemName) {
         }
         TapVkConsole(VK_F1);  // open dev console
         Sleep(450);
-        std::string cmd = "additem " + std::to_string(itemId);
+        // The game console accepts an item name OR id (`additem <itemName|itemId>`);
+        // its parser rejoins all words after the command, so multi-word names work.
+        std::string cmd = useName ? ("additem " + itemName) : ("additem " + std::to_string(itemId));
         for (char c : cmd) TypeCharConsole(c);
         Sleep(120);
         TapVkConsole(VK_RETURN);
@@ -1465,8 +1469,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         setFont(g_consoleChk);
         HWND itemB = Make(hwnd, "BUTTON", "Add Item", WS_CHILD | WS_VISIBLE, 610, 450, 150, 26, IDC_ADDITEMBTN);
         setFont(itemB);
-        Make(hwnd, "STATIC", "External: Options > Gameplay = Allow Cheats ON + ketik developermodeon di menu utama. Jumlah = penuh seperti console additem. Plugin BepInEx: atur Items.AddItemId di config lalu F10.",
-             WS_CHILD | WS_VISIBLE, 10, 480, 750, 18, 0);
+        g_useNameChk = Make(hwnd, "BUTTON", "Kirim pakai nama",
+                            WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 10, 479, 180, 20, IDC_USEITEMNAMECHK);
+        setFont(g_useNameChk);
+        Make(hwnd, "STATIC", "External: Allow Cheats ON + developermodeon. Jumlah=penuh. Plugin: Items.AddItemName/AddItemId + F10.",
+             WS_CHILD | WS_VISIBLE, 200, 480, 560, 18, 0);
 
         Make(hwnd, "STATIC", "Log:", WS_CHILD | WS_VISIBLE, 10, 504, 60, 18, 0);
         g_log = Make(hwnd, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | ES_MULTILINE |
@@ -1696,7 +1703,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 Log("[Item] Pilih item dulu di kotak ADD ITEM.");
                 break;
             }
-            AddItemViaConsole(kItemDefs[sel].id, kItemDefs[sel].name);
+            bool useName = g_useNameChk &&
+                SendMessageA(g_useNameChk, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            AddItemViaConsole(kItemDefs[sel].id, kItemDefs[sel].name, useName);
             break;
         }
         case IDC_ADDRESULT: {
