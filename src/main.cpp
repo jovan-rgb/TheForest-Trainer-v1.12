@@ -214,10 +214,23 @@ static void Log(const std::string& msg) {
 
 static void LogDirect(const std::string& msg) {
     if (!g_log) return;
+    // NOTE: EM_REPLACESEL is ignored by an ES_READONLY edit (the log looked
+    // permanently empty). Append via WM_SETTEXT instead, which works, and
+    // trim the buffer so a long session cannot grow it without bound.
     int len = GetWindowTextLengthA(g_log);
-    SendMessageA(g_log, EM_SETSEL, len, len);
-    std::string line = msg + "\r\n";
-    SendMessageA(g_log, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(line.c_str()));
+    std::string cur;
+    if (len > 0) {
+        std::vector<char> buf(static_cast<size_t>(len) + 1);
+        GetWindowTextA(g_log, buf.data(), len + 1);
+        cur = buf.data();
+    }
+    cur += msg + "\r\n";
+    const size_t kMaxLog = 60000;
+    if (cur.size() > kMaxLog) cur = cur.substr(cur.size() - kMaxLog);
+    SetWindowTextA(g_log, cur.c_str());
+    int newLen = GetWindowTextLengthA(g_log);
+    SendMessageA(g_log, EM_SETSEL, newLen, newLen);
+    SendMessageA(g_log, EM_SCROLLCARET, 0, 0);
 }
 
 static std::string GetText(HWND h) {
@@ -707,6 +720,22 @@ static void Detach(bool becauseGone) {
     if (becauseGone) Log("[Attach] Game process closed. Waiting for relaunch...");
 }
 
+// (Re)enumerate the target's modules and cache the main module base.
+// Returns false when the snapshot is not ready yet - this happens when the
+// trainer polls attach in the same instant Steam creates the game process.
+// Callers must retry instead of caching a permanent base=0x0.
+static bool RefreshModuleBase() {
+    if (!g_proc || !g_pid) return false;
+    if (!EnumModulesOf(g_pid, g_modules) || g_modules.empty()) return false;
+    const ModuleInfo* mainMod = FindModule(g_profileModule);
+    if (!mainMod) mainMod = &g_modules[0];
+    if (!mainMod || !mainMod->base) return false;
+    g_mainBase = mainMod->base;
+    g_mainSize = mainMod->size;
+    g_pointerSize = DetectPointerSize(g_proc, g_mainBase);
+    return true;
+}
+
 static void TryAttach() {
     if (g_proc) return;
     DWORD pid = FindProcessPid(g_profileProcesses);
@@ -739,17 +768,28 @@ static void TryAttach() {
     if (g_procName.empty()) g_procName = g_profileProcesses.empty() ? "game" : g_profileProcesses[0];
     (void)exeBuf;
 
-    EnumModulesOf(pid, g_modules);
-    const ModuleInfo* mainMod = FindModule(g_profileModule);
-    if (!mainMod && !g_modules.empty()) mainMod = &g_modules[0];
-    if (mainMod) {
-        g_mainBase = mainMod->base;
-        g_mainSize = mainMod->size;
-        g_pointerSize = DetectPointerSize(proc, g_mainBase);
+    if (!RefreshModuleBase()) {
+        // Game process exists but its modules are not ready yet (just
+        // spawned). Drop this attempt silently; the timer polls again.
+        CloseHandle(g_proc);
+        g_proc = nullptr;
+        g_pid = 0;
+        g_procName.clear();
+        g_modules.clear();
+        return;
     }
     Log("[Attach] " + g_procName + " PID " + std::to_string(pid) + " base=" + FormatAddr(g_mainBase) +
         " (" + std::to_string(g_pointerSize) + "-byte pointers)");
     ResolveAllEntries(true);
+    {
+        size_t unresolved = 0;
+        for (const auto& e : g_entries)
+            if (!e.address) ++unresolved;
+        if (unresolved > 0)
+            Log("[Attach] " + std::to_string(unresolved) +
+                " preset(s) have no address yet - ON/OFF alone does nothing until "
+                "resolved (Value Finder tutorial in README, or use the BepInEx plugin).");
+    }
     RefreshEntryList();
     UpdateStatusText();
 }
@@ -1517,6 +1557,12 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             TryAttach();
         } else if (!ProcessAlive()) {
             Detach(true);
+        } else if (!g_mainBase && RefreshModuleBase()) {
+            // Recovered from an early-attach race (modules not ready yet).
+            Log("[Attach] Module base recovered: " + FormatAddr(g_mainBase));
+            ResolveAllEntries(true);
+            RefreshEntryList();
+            UpdateStatusText();
         }
         return 0;
     }

@@ -1,5 +1,25 @@
 # Changelog
 
+## v1.12.7
+
+Fixes dari laporan "trainer tidak bekerja" (diperiksa langsung dari proses
+yang sedang jalan):
+
+- **Log trainer kosong total** (bug): `EM_REPLACESEL` pada edit
+  `ES_READONLY` diam-diam gagal. Log sekarang ditulis via `WM_SETTEXT`
+  sehingga semua pesan attach/resolve tampil.
+- **Base modul `0x0` permanen** bila attach tepat saat game baru dibuat:
+  attach kini mensyaratkan enumerasi modul berhasil (selain itu retry
+  tiap timer sampai base ketemu), dan status menampilkan ringkasan
+  preset yang belum resolved.
+- **Plugin stat binding diperbaiki** sesuai layout `PlayerStats` asli:
+  `Health+HealthTarget`, `Stamina+Energy`, Hunger=`Fullness` (skala 0–1,
+  default freeze 1), Thirst (0–1, default 0), Sanity=
+  `SanityData.CurrentSanity` (nested), Armor=int (default 2000).
+  Mekanisme utama plugin sekarang flag resmi game
+  `Cheats.GodMode/InfiniteEnergy/NoSurvival` yang dicek `PlayerStats`
+  tiap frame.
+
 ## v1.12.6
 
 - **Add Item pakai nama**: plugin BepInEx kini mendukung

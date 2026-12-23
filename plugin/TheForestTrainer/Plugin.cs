@@ -21,7 +21,7 @@ using UnityEngine;
 
 namespace TheForestTrainer
 {
-    [BepInPlugin("jovanrgb.theforesttrainer", "The Forest Trainer (BepInEx)", "1.12.6")]
+    [BepInPlugin("jovanrgb.theforesttrainer", "The Forest Trainer (BepInEx)", "1.12.7")]
     public class TheForestTrainerPlugin : BaseUnityPlugin
     {
         // ---------- config ----------
@@ -48,6 +48,11 @@ namespace TheForestTrainer
         private Type _cheatsType;
         private FieldInfo _creativeField;
         private PropertyInfo _creativeProp;
+        // Official stat cheat flags (Cheats.GodMode etc. drive PlayerStats
+        // internally: GodMode pins Health to 100, InfiniteEnergy pins
+        // Energy/Stamina to 100, NoSurvival disables starvation/thirst damage).
+        private FieldInfo _godModeField, _infiniteEnergyField, _noSurvivalField;
+        private bool _cheatsFlagsLogged;
         private bool _buildBoundLogged;
         private bool _statsWarned;
         private bool _buildHackStateKnown;
@@ -69,8 +74,12 @@ namespace TheForestTrainer
             public string Label;
             public FieldInfo Field;
             public PropertyInfo Prop;
+            public bool IsInt;
             public Func<bool> IsOn;
             public Func<float> FreezeValue;
+            // For nested data (Sanity is SanityData.CurrentSanity): resolves
+            // the object that actually owns Field at apply time.
+            public Func<object> TargetResolver;
 
             public bool IsUsable { get { return Field != null || Prop != null; } }
 
@@ -85,7 +94,7 @@ namespace TheForestTrainer
                 float v = FreezeValue();
                 try
                 {
-                    if (Field != null) Field.SetValue(instance, v);
+                    if (Field != null) Field.SetValue(instance, IsInt ? (object)(int)v : (object)v);
                     else Prop.SetValue(instance, v, null);
                 }
                 catch (Exception) { /* field may be read-only in some builds */ }
@@ -108,10 +117,10 @@ namespace TheForestTrainer
 
             _godVal = Config.Bind("Values", "Health", 100f, "Health freeze value");
             _staminaVal = Config.Bind("Values", "Stamina", 100f, "Stamina freeze value");
-            _hungerVal = Config.Bind("Values", "Hunger", 100f, "Hunger freeze value");
-            _thirstVal = Config.Bind("Values", "Thirst", 100f, "Thirst freeze value");
-            _sanityVal = Config.Bind("Values", "Sanity", 100f, "Sanity freeze value");
-            _armorVal = Config.Bind("Values", "Armor", 100f, "Armor freeze value");
+            _hungerVal = Config.Bind("Values", "Hunger", 1f, "Hunger freeze value (PlayerStats.Fullness, scale 0-1; 1 = full)");
+            _thirstVal = Config.Bind("Values", "Thirst", 0f, "Thirst freeze value (PlayerStats.Thirst, scale 0-1; 0 = not thirsty)");
+            _sanityVal = Config.Bind("Values", "Sanity", 100f, "Sanity freeze value (Sanity.CurrentSanity, 0-100)");
+            _armorVal = Config.Bind("Values", "Armor", 2000f, "Armor freeze value (PlayerStats.Armor int, clamped 0-2000 by the game)");
             _flySpeed = Config.Bind("Fly", "Speed", 8f, "Fly speed in m/s (hotkey F7 toggles Fly)");
             _addItemId = Config.Bind("Items", "AddItemId", 57,
                 "Item ID to add when pressing F10 (57=Stick). Full ID list: https://commands.gg/theforest/items");
@@ -132,6 +141,9 @@ namespace TheForestTrainer
         {
             if (_flyOn) SetCharControllerEnabled(true);
             SetCreative(false);  // never leave BuildHack on after unload
+            SetStaticBoolField(_godModeField, false);
+            SetStaticBoolField(_infiniteEnergyField, false);
+            SetStaticBoolField(_noSurvivalField, false);
         }
 
         private void Update()
@@ -162,6 +174,7 @@ namespace TheForestTrainer
                 _nextFreezeAt = now + 0.1f;
                 ApplyStats();
                 ApplyBuildHack();
+                ApplyCheatsFlags();
             }
         }
 
@@ -201,6 +214,40 @@ namespace TheForestTrainer
                         + "(same flag as the dev-console 'buildhack' command).");
                 }
             }
+            // Official stat flags on the same Cheats class.
+            if (_cheatsType != null && (_godModeField == null || _infiniteEnergyField == null || _noSurvivalField == null))
+            {
+                const BindingFlags sflags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+                if (_godModeField == null) { FieldInfo f = _cheatsType.GetField("GodMode", sflags); if (f != null && f.FieldType == typeof(bool)) _godModeField = f; }
+                if (_infiniteEnergyField == null) { FieldInfo f = _cheatsType.GetField("InfiniteEnergy", sflags); if (f != null && f.FieldType == typeof(bool)) _infiniteEnergyField = f; }
+                if (_noSurvivalField == null) { FieldInfo f = _cheatsType.GetField("NoSurvival", sflags); if (f != null && f.FieldType == typeof(bool)) _noSurvivalField = f; }
+                if (_godModeField != null && _infiniteEnergyField != null && _noSurvivalField != null && !_cheatsFlagsLogged)
+                {
+                    _cheatsFlagsLogged = true;
+                    Logger.LogInfo("Cheats stat flags bound: GodMode / InfiniteEnergy / NoSurvival "
+                        + "(the game's own godmode/energyhack/survival toggles).");
+                }
+            }
+        }
+
+        private static void SetStaticBoolField(FieldInfo f, bool value)
+        {
+            if (f == null) return;
+            try { f.SetValue(null, value); } catch (Exception) { }
+        }
+
+        private void ApplyCheatsFlags()
+        {
+            // Primary stat mechanism: the game's own PlayerStats code checks
+            // these every frame (GodMode pins Health, InfiniteEnergy pins
+            // Energy+Stamina, NoSurvival stops survival damage), so this
+            // works even where direct field writes get replicated away.
+            SetStaticBoolField(_godModeField, _god != null && _god.Value);
+            SetStaticBoolField(_infiniteEnergyField, _stamina != null && _stamina.Value);
+            bool noSurvival = (_hunger != null && _hunger.Value)
+                || (_thirst != null && _thirst.Value)
+                || (_sanity != null && _sanity.Value);
+            SetStaticBoolField(_noSurvivalField, noSurvival);
         }
 
         private bool SetCreative(bool value)
@@ -230,7 +277,8 @@ namespace TheForestTrainer
 
         private void TryResolveStats()
         {
-            if (_statsType == null || (_creativeField == null && _creativeProp == null)) InitGameTypes();
+            if (_statsType == null || (_creativeField == null && _creativeProp == null)
+                || _godModeField == null || _infiniteEnergyField == null || _noSurvivalField == null) InitGameTypes();
             if (_statsType == null) return;
 
             object found = GetSingleton(_statsType);
@@ -248,12 +296,18 @@ namespace TheForestTrainer
         private void BuildBindings()
         {
             _bindings.Clear();
-            _bindings.Add(MakeBinding("Health", new[] { "health", "currenthealth", "hp" }, _god, _godVal));
-            _bindings.Add(MakeBinding("Stamina", new[] { "stamina", "currentstamina" }, _stamina, _staminaVal));
-            _bindings.Add(MakeBinding("Hunger", new[] { "hunger", "hungeramount", "food" }, _hunger, _hungerVal));
-            _bindings.Add(MakeBinding("Thirst", new[] { "thirst", "thirstamount", "water" }, _thirst, _thirstVal));
-            _bindings.Add(MakeBinding("Sanity", new[] { "sanity" }, _sanity, _sanityVal));
-            _bindings.Add(MakeBinding("Armor", new[] { "armor", "armour", "playerarmor" }, _armor, _armorVal));
+            // Real PlayerStats layout (verified against the game's class):
+            // Health/HealthTarget/Stamina/Energy float 0-100, Fullness float
+            // 0-1 (=hunger, 1=full), Thirst float 0-1 (0=not thirsty),
+            // Armor int 0-2000, Sanity is a nested SanityData.CurrentSanity.
+            _bindings.Add(MakeBinding("Health", new[] { "health" }, _god, _godVal));
+            _bindings.Add(MakeBinding("HealthTarget", new[] { "healthtarget" }, _god, _godVal));
+            _bindings.Add(MakeBinding("Stamina", new[] { "stamina" }, _stamina, _staminaVal));
+            _bindings.Add(MakeBinding("Energy", new[] { "energy" }, _stamina, _staminaVal));
+            _bindings.Add(MakeBinding("Hunger", new[] { "fullness" }, _hunger, _hungerVal));
+            _bindings.Add(MakeBinding("Thirst", new[] { "thirst" }, _thirst, _thirstVal));
+            _bindings.Add(MakeSanityBinding());
+            _bindings.Add(MakeIntBinding("Armor", new[] { "armor" }, _armor, _armorVal));
 
             if (!_bindingsLogged)
             {
@@ -292,12 +346,55 @@ namespace TheForestTrainer
             return b;
         }
 
+        private StatBinding MakeSanityBinding()
+        {
+            var b = new StatBinding { Label = "Sanity", IsOn = () => _sanity.Value, FreezeValue = () => _sanityVal.Value };
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            FieldInfo sanityField = _statsType.GetField("Sanity", flags);
+            if (sanityField != null)
+            {
+                FieldInfo cur = sanityField.FieldType.GetField("CurrentSanity", flags);
+                if (cur != null && cur.FieldType == typeof(float))
+                {
+                    b.Field = cur;
+                    FieldInfo sf = sanityField;
+                    b.TargetResolver = () =>
+                    {
+                        try { return sf.GetValue(_statsInstance); } catch (Exception) { return null; }
+                    };
+                }
+            }
+            return b;
+        }
+
+        private StatBinding MakeIntBinding(string label, string[] candidates, ConfigEntry<bool> on, ConfigEntry<float> val)
+        {
+            var b = new StatBinding { Label = label, IsOn = () => on.Value, FreezeValue = () => val.Value, IsInt = true };
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            foreach (var f in _statsType.GetFields(flags))
+            {
+                if (f.FieldType != typeof(int)) continue;
+                foreach (var c in candidates)
+                    if (string.Equals(f.Name, c, StringComparison.OrdinalIgnoreCase)) { b.Field = f; return b; }
+            }
+            foreach (var f in _statsType.GetFields(flags))
+            {
+                if (f.FieldType != typeof(int)) continue;
+                string n = f.Name.ToLowerInvariant();
+                foreach (var c in candidates)
+                    if (n.Contains(c)) { b.Field = f; return b; }
+            }
+            return b;
+        }
+
         private void ApplyStats()
         {
             if (_statsInstance == null || _bindings.Count == 0) return;
             foreach (var b in _bindings)
             {
-                if (b.IsUsable && b.IsOn()) b.Apply(_statsInstance);
+                if (!b.IsUsable || !b.IsOn()) continue;
+                object target = b.TargetResolver != null ? b.TargetResolver() : _statsInstance;
+                if (target != null) b.Apply(target);
             }
         }
 

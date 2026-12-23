@@ -298,6 +298,19 @@ profiles/          Profile Default (TheForest.exe) & VR (TheForestVR.exe)
 - **Freeze tidak berpengaruh** → pastikan entry `[ON ]`, alamatnya resolved
   (bukan `not found`), dan nilai di game memang tipe yang sama (float). Stats
   survival The Forest umumnya `float`.
+- **Attached, F1–F6 di-ON tapi tidak terjadi apa-apa (external)** → preset
+  `F1–F6` tidak punya alamat bawaan: `Pattern=` di profile memang kosong,
+  jadi preset harus diresolve dulu (AOB/pointer di `.ini`, atau temukan
+  alamatnya pakai Value Finder lalu tambahkan sebagai entry Custom).
+  Kotak Log trainer sekarang menampilkan alasan persisnya per entry.
+  Log juga sempat kosong total di versi lama (bug `ES_READONLY`) dan base
+  modul bisa `0x0` kalau attach tepat saat game baru dibuat — keduanya
+  sudah diperbaiki; bila status masih `Base 0x0`, restart trainer-nya.
+  Untuk multiplayer, sebagian stat adalah milik host — freeze lokal bisa
+  ditimpa host. Jalur yang paling reliable adalah plugin BepInEx
+  (flag resmi `Cheats.GodMode/InfiniteEnergy/NoSurvival` + field asli
+  `Health/Stamina/Fullness/Thirst/Sanity.CurrentSanity/Armor`), tetap
+  hanya untuk co-op privat seizin host.
 - **Setelah game restart, custom (heap) hilang** → alamat heap berubah tiap
   launch; scan ulang (2 langkah). Entry module-relative & AOB/pointer tersimpan
   otomatis.
