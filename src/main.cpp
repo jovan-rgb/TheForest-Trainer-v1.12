@@ -884,11 +884,11 @@ static void PollHotkeys() {
 
 // ---------------------------------------------------------------- window proc
 static HWND Make(HWND parent, const char* cls, const char* text, DWORD style,
-                 int x, int y, int w, int h, int id) {
-    HWND h = CreateWindowA(cls, text, style, x, y, w, h, parent,
-                           reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
-                           GetModuleHandleA(nullptr), nullptr);
-    return h;
+                 int x, int y, int w, int height, int id) {
+    HWND result = CreateWindowA(cls, text, style, x, y, w, height, parent,
+                                reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+                                GetModuleHandleA(nullptr), nullptr);
+    return result;
 }
 
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
