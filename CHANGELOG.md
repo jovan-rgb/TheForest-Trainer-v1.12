@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.12.3
+
+- Rilis: plugin BepInEx kini juga tersedia sebagai asset terpisah langsung
+  di halaman rilis — `TheForestTrainer-BepInEx.zip` (+ `.sha256`) dan
+  `TheForestTrainer.dll` standalone, selain tetap ada di dalam zip utama.
+  Versi plugin (BepInPlugin) naik ke 1.12.3.
+
 ## v1.12.2
 
 - **Versi plugin BepInEx (copy-file)**: `BepInEx/plugins/TheForestTrainer.dll`

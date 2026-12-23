@@ -125,7 +125,10 @@ Sanity, Armor, Fly), diatur lewat
 `BepInEx/config/jovanrgb.theforesttrainer.cfg`. Pasangnya persis sistem
 copy-file di atas: copy DLL itu ke folder game
 `...\The Forest\BepInEx\plugins\`, jalankan game lewat Steam.
-Detailnya ada di `INSTALL-BepInEx.txt` di dalam zip rilis.
+Detailnya ada di `INSTALL-BepInEx.txt` di dalam zip rilis. Di halaman
+Release, plugin ini juga tersedia sebagai asset terpisah
+`TheForestTrainer-BepInEx.zip` dan DLL standalone `TheForestTrainer.dll`,
+jadi bisa diunduh langsung tanpa mengambil zip utama.
 Plugin ini menargetkan `TheForest.exe` (BepInEx Mono); untuk VR tetap
 pakai trainer external di atas, yang memang dibuat attach ke
 `TheForestVR.exe`.

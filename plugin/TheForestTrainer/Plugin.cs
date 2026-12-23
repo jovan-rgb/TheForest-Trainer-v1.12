@@ -21,7 +21,7 @@ using UnityEngine;
 
 namespace TheForestTrainer
 {
-    [BepInPlugin("jovanrgb.theforesttrainer", "The Forest Trainer (BepInEx)", "1.12.1")]
+    [BepInPlugin("jovanrgb.theforesttrainer", "The Forest Trainer (BepInEx)", "1.12.3")]
     public class TheForestTrainerPlugin : BaseUnityPlugin
     {
         // ---------- config ----------

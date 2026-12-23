@@ -51,6 +51,16 @@ jobs:
           $h = Get-FileHash TheForestTrainer-v1.12-windows.zip -Algorithm SHA256
           "$($h.Hash)  TheForestTrainer-v1.12-windows.zip" | Out-File -Encoding ascii TheForestTrainer-v1.12-windows.zip.sha256
           Get-Content TheForestTrainer-v1.12-windows.zip.sha256
+          # Separate BepInEx-only assets so the plugin is directly
+          # downloadable from the release page (not only inside the main zip).
+          New-Item -ItemType Directory -Force -Path bepinex-dist/BepInEx/plugins | Out-Null
+          Copy-Item plugin/TheForestTrainer/bin/Release/net472/TheForestTrainer.dll bepinex-dist/BepInEx/plugins/
+          Copy-Item plugin/INSTALL-BepInEx.txt bepinex-dist/
+          Compress-Archive -Path bepinex-dist/* -DestinationPath TheForestTrainer-BepInEx.zip -Force
+          Copy-Item plugin/TheForestTrainer/bin/Release/net472/TheForestTrainer.dll ./TheForestTrainer.dll -Force
+          $h2 = Get-FileHash TheForestTrainer-BepInEx.zip -Algorithm SHA256
+          "$($h2.Hash)  TheForestTrainer-BepInEx.zip" | Out-File -Encoding ascii TheForestTrainer-BepInEx.zip.sha256
+          Get-Content TheForestTrainer-BepInEx.zip.sha256
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -61,6 +71,9 @@ jobs:
           files: |
             TheForestTrainer-v1.12-windows.zip
             TheForestTrainer-v1.12-windows.zip.sha256
+            TheForestTrainer-BepInEx.zip
+            TheForestTrainer-BepInEx.zip.sha256
+            TheForestTrainer.dll
           body: |
             ## The Forest Trainer v1.12 - Default + VR
 
@@ -78,6 +91,7 @@ jobs:
             - **VR Companion Mode**: topmost window + Xbox gamepad hotkeys (D-Pad / X / Y toggle slots, Start hide/show, Back VR mode) while in-headset.
             - **Fly Mode (F7)** in both versions: Space up / Ctrl-C down, configurable speed. External: find Player Y via the F2-overlay XYZ scan. BepInEx plugin: flies the player root found from the camera hierarchy.
             - **`BepInEx/plugins/TheForestTrainer.dll`** - copy-file BepInEx 5 plugin alternative (same cheats F1-F7, config in `BepInEx/config/jovanrgb.theforesttrainer.cfg`). Copy it into your game folder's `BepInEx/plugins/` - see `INSTALL-BepInEx.txt` in the zip. Requires a BepInEx pack in the game folder; plugin targets TheForest.exe (BepInEx Mono).
+            - **Separate release assets for the plugin**: `TheForestTrainer-BepInEx.zip` (plugin DLL + install txt, ready to copy) and the standalone `TheForestTrainer.dll`, each downloadable directly from this release page.
 
             ### Quick start
             1. Start The Forest (or The Forest VR via SteamVR) and load a save.
