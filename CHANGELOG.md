@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.12.1
+
+- **Fly Mode (F7)**: temukan alamat Player Y dari koordinat overlay F2 game
+  lewat XYZ scan (triple float X/Y/Z, toleransi +/-1.5), refine dengan pindah
+  tempat + re-scan, lalu "Use XYZ result as Fly Y". Fly menulis Y di ~100 Hz:
+  `Space` naik, `Ctrl/C` turun, kecepatan (m/s) bisa diatur; arah horizontal
+  tetap kontrol game (WASD/stick). VR Companion: gamepad `RB` toggle Fly,
+  `A` naik, `B` turun. Alternatif: pakai entry Y hasil Value Finder lewat
+  "Use selected entry as Fly Y".
+- Dokumentasi: bagian keamanan Steam (VAC/server/save) dan perbedaan sistem
+  trainer external vs mod copy-file (BepInEx Pack / Mods).
+
 ## v1.12.0
 
 Rilis pertama trainer untuk The Forest v1.12 (Steam) — Default + VR.

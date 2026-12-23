@@ -44,12 +44,78 @@ README.md / CHANGELOG.md / LICENSE
   Exact / Changed / Unchanged / Increased / Decreased / Increased-by /
   Decreased-by. Scan jalan di thread terpisah (UI tidak freeze).
 - **Freeze engine** menulis nilai tiap 50 ms untuk entry yang ON.
+- **Fly Mode (`F7`)**: alamat Player Y ditemukan dari koordinat overlay `F2`
+  game lewat XYZ scan, lalu Y ditulis di ~100 Hz (`Space` naik, `Ctrl/C` turun,
+  kecepatan m/s bisa diatur; gamepad VR: `RB` toggle, `A`/`B` naik/turun).
 - **VR Companion Mode**: window jadi topmost; hotkey gamepad Xbox-style via
   XInput — D-Pad/X/Y/A/B toggle slot, `Start` show/hide window, `Back` toggle
   VR mode. Keyboard tetap jalan.
 - **Persistensi** `trainer.ini` di folder exe: nilai freeze, status ON/OFF,
   dan entry custom yang module-relative ikut tersimpan antar sesi.
-- Hotkey global: `INSERT` show/hide, `END` keluar, `F9` toggle VR mode.
+- Hotkey global: `INSERT` show/hide, `END` keluar, `F9` toggle VR mode, `F7` Fly.
+
+## Fly Mode (F7)
+
+Trainer menulis/membekukan koordinat **Y** pemain saja; gerakan horizontal
+tetap dari kontrol game (WASD / stick), jadi kamu terbang sambil berjalan
+seperti biasa.
+
+1. Aktifkan debug overlay koordinat game: di menu utama ketik
+   `developermodeon`, masuk game, tekan `F2` — catat angka **X/Y/Z**-nya.
+2. Di trainer, isi X/Y/Z di baris **FLY** dengan angka itu, klik
+   **Scan / Re-scan XYZ**. Trainer mencari triple float (X,Y,Z berurutan,
+   toleransi ±1.5 karena overlay membulatkan angka) di memori game.
+3. Jalanlah ke tempat lain beberapa meter, update X/Y/Z dari `F2`, klik
+   **Scan / Re-scan XYZ** lagi untuk menyaring kandidat. Ulangi sampai
+   tersisa **1 kandidat**, lalu klik **Use XYZ result as Fly Y**
+   (double-click kandidatnya juga bisa).
+   Alternatif: temukan Y lewat Value Finder seperti stat lain, jadikan entry,
+   pilih entry-nya, lalu klik **Use selected entry as Fly Y**.
+4. Tekan **`F7`** (atau tombol Toggle Fly) untuk mulai terbang:
+   `Space` = naik, `Ctrl`/`C` = turun, tanpa tombol = melayang diam.
+   Kecepatan naik/turun diatur di kotak **Speed (m/s)**.
+   Di VR Companion Mode: gamepad `RB` toggle Fly, tahan `A` naik, `B` turun.
+5. Tekan `F7` lagi untuk mendarat. Nyalaikan juga **God Mode (F1)** supaya
+   tidak mati kena fall damage saat mendarat.
+
+Catatan: alamat Y hasil scan bersifat sesi (heap) — setelah game ditutup
+biasanya harus scan XYZ ulang. Jangan klik freeze untuk entry
+`Fly: Player Y`; entry itu khusus penanda alamat Fly, bukan freeze biasa.
+
+## Aman dipakai di Steam?
+
+- **VAC ban**: The Forest **bukan game VAC-secured** — tidak ada fitur
+  anti-cheat/VAC di halaman Steam-nya dan VAC tidak aktif untuk game ini,
+  jadi trainer single-player ini tidak memicu VAC ban di profil Steam.
+  (Bandingkan CS2/Rust/dll yang memang VAC-secured.)
+- **Tetap ada risikonya, jadi pakai begini:**
+  - **Single-player / co-op privat dengan izin host saja.** Host server
+    bisa kick/ban SteamID kamu dari world/server-nya kapan pun kalau tidak
+    suka — itu ban per-server, bukan ban Steam. Jangan pakai di server
+    publik/dedicated milik orang tanpa izin.
+  - **Tutup trainer ini sebelum main game lain** yang memakai anti-cheat
+    (EAC / BattlEye / Vanguard / VAC). Jangan biarkan terbuka di background
+    saat membuka game online kompetitif.
+  - **Backup save dulu** (folder save lokal; hati-hati Steam Cloud bisa
+    menimpa backup). Freeze ke alamat yang salah bisa merusak save/crash.
+- Ini alat komunitas untuk single-player, bukan jaminan dari Valve/Endnight —
+  tidak ada tool pihak ketiga yang bisa dijanjikan "100% aman" secara mutlak.
+
+## Bedanya dengan mod sistem copy-file (BepInEx Pack / Mods)
+
+Trainer ini **bukan** mod copy-file. Sistemnya beda:
+
+| | Trainer ini (external) | Mod BepInEx / ModAPI / MelonLoader |
+|---|---|---|
+| Bentuk | `TheForestTrainer-v1.12.exe` + folder `profiles/` | File `.dll` (BepInEx/MelonLoader) atau `.mod` (ModAPI) |
+| Cara pasang | Ekstrak zip di folder mana pun (mis. Desktop), jalankan exe-nya. **Tidak ada yang di-copy ke folder game**, file game tidak diubah. | Copy isi pack ke folder game `...\steamapps\common\The Forest\`, lalu copy DLL mod ke `BepInEx\plugins\` (BepInEx) / folder `Mods\` (MelonLoader) / `.mod` ke `mods\TheForest\` di folder ModAPI (ModAPI). Loader-nya yang memuat DLL saat game start. |
+| Kerja | Proses terpisah, membaca/menulis memori game dari luar | Kode jalan **di dalam** proses game |
+| Uninstall | Hapus folder trainer saja | Hapus file dari folder game / `Verify integrity` di Steam |
+
+Jadi kalau yang kamu maksud "pasang di BepInEx pack pakai copy file", itu
+jalur lain yang tidak dipakai trainer ini — trainer ini sengaja external
+supaya tidak menyentuh file game sama sekali dan tetap jalan di VR.
+Versi plugin DLL BepInEx terpisah tidak termasuk di rilis ini.
 
 ## Cara pakai
 

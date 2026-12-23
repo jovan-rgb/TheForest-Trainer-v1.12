@@ -78,6 +78,15 @@ int main() {
     CHECK(CompareInt(7, 7, 0, ScanMode::Unchanged), "int unchanged");
     CHECK(!CompareInt(7, 8, 0, ScanMode::Unchanged), "int changed detected");
 
+    // --- Fly altitude stepping / clamping ---
+    CHECK(std::fabs(StepFlyAltitude(100.0, true, false, 10.0, 0.5) - 105.0) < 1e-9, "fly up steps altitude");
+    CHECK(std::fabs(StepFlyAltitude(100.0, false, true, 10.0, 0.5) - 95.0) < 1e-9, "fly down steps altitude");
+    CHECK(std::fabs(StepFlyAltitude(100.0, false, false, 10.0, 0.5) - 100.0) < 1e-9, "fly hover holds altitude");
+    CHECK(std::fabs(StepFlyAltitude(100.0, true, true, 10.0, 0.5) - 100.0) < 1e-9, "fly up+down cancels");
+    CHECK(ClampFlyAltitude(99999.0) == 5000.0, "fly altitude clamped high");
+    CHECK(ClampFlyAltitude(-99999.0) == -1000.0, "fly altitude clamped low");
+    CHECK(std::fabs(StepFlyAltitude(4999.0, true, false, 10.0, 1.0) - 5000.0) < 1e-9, "fly step clamped at ceiling");
+
     // --- Text helpers ---
     bool ok = false;
     CHECK(ParseUnsigned("0x1F90", ok) == 0x1F90 && ok, "hex parse 0x1F90");

@@ -34,6 +34,7 @@ using namespace tfcore;
 
 #define WM_APP_LOGDONE (WM_APP + 10)
 #define WM_APP_SCANDONE (WM_APP + 11)
+#define WM_APP_POSDONE (WM_APP + 12)
 
 #define TIMER_ID 1
 
@@ -55,7 +56,15 @@ enum CtrlId {
     IDC_RESULTS,
     IDC_ADDRESULT,
     IDC_LOG,
-    IDC_HOTKEYINFO
+    IDC_HOTKEYINFO,
+    IDC_FLYX,
+    IDC_FLYY,
+    IDC_FLYZ,
+    IDC_FLYSPEED,
+    IDC_SCANXYZ,
+    IDC_USEFLYXYZ,
+    IDC_USEFLYSEL,
+    IDC_TOGGLEFLY
 };
 
 // ---------------------------------------------------------------- state
@@ -92,6 +101,14 @@ struct FinderHit {
     int64_t ival = 0;
 };
 
+// A candidate player position found by the XYZ scan (three consecutive
+// floats X,Y,Z whose values are within tolerance of the coordinates shown
+// by the game's own F2 debug overlay).
+struct PosHit {
+    uint64_t base = 0;  // address of X; Y lives at base+4
+    float x = 0, y = 0, z = 0;
+};
+
 static HWND g_hwnd = nullptr;
 static HWND g_log = nullptr;
 static HWND g_status = nullptr;
@@ -103,6 +120,11 @@ static HWND g_profileCombo = nullptr;
 static HWND g_typeCombo = nullptr;
 static HWND g_modeCombo = nullptr;
 static HWND g_vrChk = nullptr;
+static HWND g_flyXEdit = nullptr;
+static HWND g_flyYEdit = nullptr;
+static HWND g_flyZEdit = nullptr;
+static HWND g_flySpeedEdit = nullptr;
+static HWND g_flyToggleBtn = nullptr;
 
 static HANDLE g_proc = nullptr;
 static DWORD g_pid = 0;
@@ -121,10 +143,19 @@ static std::string g_profileName;
 static int g_profileIndex = 0;  // 0=default, 1=VR
 
 static std::vector<FinderHit> g_hits;
+static std::vector<PosHit> g_posHits;
+static int g_resultKind = 0;  // 0 = Value Finder results, 1 = XYZ candidates
 static ValueType g_finderType = ValueType::Float;
+
+// Fly state (written by the dedicated FlyLoop thread at ~100 Hz).
+static std::atomic<uintptr_t> g_flyYAddr{0};    // absolute address of player-Y float
+static std::atomic<bool> g_flyEnabled{false};
+static std::atomic<double> g_flySpeed{8.0};     // metres/sec, editable in the UI
+static std::string g_flyEntryName;              // entry the Y address came from
 static std::atomic<bool> g_scanning{false};
 static std::atomic<bool> g_stopFreeze{false};
 static std::thread g_freezeThread;
+static std::thread g_flyThread;
 
 static std::string g_exeDir;
 static bool g_windowVisible = true;
@@ -193,6 +224,10 @@ static bool StrEqI(const std::string& a, const std::string& b) {
             std::tolower(static_cast<unsigned char>(b[i])))
             return false;
     return true;
+}
+
+static bool IsFlyEntryName(const std::string& n) {
+    return n.size() >= 4 && n.compare(0, 4, "Fly:") == 0;
 }
 
 static std::string FormatAddr(uintptr_t a) {
@@ -357,6 +392,9 @@ static bool ScanPatternInModule(const Entry& e, uintptr_t& out) {
 }
 
 static void ResolveEntry(Entry& e) {
+    // The Fly Y address is recovered by the XYZ scan within a session;
+    // never let a re-resolve (which knows no pattern/pointer for it) wipe it.
+    if (IsFlyEntryName(e.name) && e.address) return;
     e.address = 0;
     uintptr_t a = 0;
     if (ScanPatternInModule(e, a)) { e.address = a; return; }
@@ -392,6 +430,55 @@ static void FreezeLoop() {
             }
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+}
+
+// Fly drives only the player-Y float at ~100 Hz: while enabled it writes the
+// stepped altitude every tick (hover when no up/down key is held). X/Z are
+// left to the game's own movement code, so WASD/stick still steers.
+static void FlyLoop() {
+    bool wasOn = false;
+    double altitude = 0.0;
+    auto lastTick = std::chrono::steady_clock::now();
+    const WORD PAD_A = 0x1000, PAD_B = 0x2000;
+    while (!g_stopFreeze.load()) {
+        auto now = std::chrono::steady_clock::now();
+        double dt = std::chrono::duration<double>(now - lastTick).count();
+        lastTick = now;
+        if (dt > 0.25) dt = 0.25;  // ignore hitches / debugger pauses
+        if (g_flyEnabled.load() && g_proc) {
+            uintptr_t addr = g_flyYAddr.load();
+            if (addr) {
+                if (!wasOn) {
+                    float y = 0.0f;
+                    if (ReadMem(addr, &y, sizeof(y)) && std::isfinite(y))
+                        altitude = y;
+                    else
+                        altitude = 0.0;
+                }
+                bool up = (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0;
+                bool down = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 ||
+                            (GetAsyncKeyState('C') & 0x8000) != 0;
+                if (g_xinputGetState) {
+                    XInputStateRaw st = {};
+                    if (g_xinputGetState(0, &st) == ERROR_SUCCESS) {
+                        if (st.gamepad.buttons & PAD_A) up = true;
+                        if (st.gamepad.buttons & PAD_B) down = true;
+                    }
+                }
+                altitude = StepFlyAltitude(altitude, up, down, g_flySpeed.load(), dt);
+                float outY = static_cast<float>(altitude);
+                if (!WriteMem(addr, &outY, sizeof(outY))) {
+                    g_flyEnabled.store(false);
+                    g_flyYAddr.store(0);
+                    Log("[Fly] Lost Player Y address - Fly disabled. Re-scan XYZ.");
+                }
+            }
+            wasOn = g_flyEnabled.load();
+        } else {
+            wasOn = false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 }
 
@@ -431,15 +518,15 @@ static std::string ProfileFilePath(int idx) {
 
 static void AddBuiltInPresets() {
     const char* names[] = {"Health (God Mode)", "Stamina", "Hunger",
-                           "Thirst",         "Sanity",  "Armor"};
+                           "Thirst",         "Sanity",  "Armor", "Fly: Player Y"};
     g_entries.clear();
-    g_profileEntryCount = 6;
+    g_profileEntryCount = 7;
     for (auto n : names) {
         Entry e;
         e.name = n;
         e.type = ValueType::Float;
-        e.freezeD = 100.0;
-        e.freezeI = 100;
+        e.freezeD = IsFlyEntryName(e.name) ? 0.0 : 100.0;
+        e.freezeI = IsFlyEntryName(e.name) ? 0 : 100;
         g_entries.push_back(e);
     }
 }
@@ -535,6 +622,9 @@ static void LoadStateIntoEntries() {
         }
         g_entries[i].enabled = ReadIniString(path, sec, "Enabled", "0") == "1";
     }
+    // Fly is driven by its own loop, never by the freeze list.
+    for (auto& e : g_entries)
+        if (IsFlyEntryName(e.name)) e.enabled = false;
     long cc = GetPrivateProfileIntA("Meta", "CustomCount", 0, path.c_str());
     for (long i = 0; i < cc; ++i) {
         std::string sec = "Custom" + std::to_string(i);
@@ -575,7 +665,11 @@ static void Detach(bool becauseGone) {
     g_mainBase = 0;
     g_mainSize = 0;
     for (auto& e : g_entries) e.address = 0;
+    g_flyEnabled.store(false);
+    g_flyYAddr.store(0);
     g_hits.clear();
+    g_posHits.clear();
+    g_resultKind = 0;
     RefreshEntryList();
     RefreshResultList();
     UpdateStatusText();
@@ -646,8 +740,9 @@ static void RefreshEntryList() {
         const Entry& e = g_entries[i];
         char buf[512];
         std::string addr = e.address ? FormatAddr(e.address) : std::string("not found");
+        bool displayOn = IsFlyEntryName(e.name) ? g_flyEnabled.load() : e.enabled;
         std::snprintf(buf, sizeof(buf), "[%s] %s | %s | %s | freeze=%s | F%zu",
-                      e.enabled ? "ON " : "OFF", e.name.c_str(), ValueTypeName(e.type),
+                      displayOn ? "ON " : "OFF", e.name.c_str(), ValueTypeName(e.type),
                       addr.c_str(), FormatValue(e.type, e.freezeD, e.freezeI).c_str(), i + 1);
         SendMessageA(g_entryList, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(buf));
     }
@@ -658,6 +753,19 @@ static void RefreshEntryList() {
 static void RefreshResultList() {
     if (!g_resultList) return;
     SendMessageA(g_resultList, LB_RESETCONTENT, 0, 0);
+    if (g_resultKind == 1) {
+        size_t showP = std::min<size_t>(g_posHits.size(), 500);
+        for (size_t i = 0; i < showP; ++i) {
+            char buf[256];
+            std::snprintf(buf, sizeof(buf), "POS 0x%llX  x=%.2f y=%.2f z=%.2f",
+                          static_cast<unsigned long long>(g_posHits[i].base),
+                          static_cast<double>(g_posHits[i].x),
+                          static_cast<double>(g_posHits[i].y),
+                          static_cast<double>(g_posHits[i].z));
+            SendMessageA(g_resultList, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(buf));
+        }
+        return;
+    }
     size_t show = std::min<size_t>(g_hits.size(), 500);
     for (size_t i = 0; i < show; ++i) {
         char buf[256];
@@ -685,8 +793,96 @@ static void UpdateStatusText() {
     SetWindowTextA(g_status, s.c_str());
 }
 
+// Point Fly at a player-Y float address and mirror it into the
+// "Fly: Player Y" entry so the list shows where Fly is bound.
+static void SetFlyYAddress(uintptr_t addrY, const std::string& desc) {
+    if (!addrY) return;
+    g_flyYAddr.store(addrY);
+    g_flyEnabled.store(false);
+    if (g_flyToggleBtn) SetWindowTextA(g_flyToggleBtn, "Toggle Fly (F7)");
+    int flyIdx = -1;
+    for (size_t i = 0; i < g_entries.size(); ++i)
+        if (IsFlyEntryName(g_entries[i].name)) { flyIdx = static_cast<int>(i); break; }
+    if (flyIdx < 0) {
+        Entry e;
+        e.name = "Fly: Player Y";
+        e.type = ValueType::Float;
+        e.freezeD = 0.0;
+        e.freezeI = 0;
+        g_entries.push_back(e);
+        flyIdx = static_cast<int>(g_entries.size()) - 1;
+    }
+    Entry& fly = g_entries[static_cast<size_t>(flyIdx)];
+    fly.address = addrY;
+    fly.type = ValueType::Float;
+    fly.enabled = false;
+    fly.hasRel = false;
+    fly.relModule.clear();
+    fly.relOffset = 0;
+    for (const auto& m : g_modules) {
+        if (addrY >= m.base && addrY < m.base + m.size) {
+            fly.relModule = m.name;
+            fly.relOffset = static_cast<uint64_t>(addrY - m.base);
+            fly.hasRel = true;
+            break;
+        }
+    }
+    g_flyEntryName = fly.name;
+    RefreshEntryList();
+    Log("[Fly] Player Y bound @ " + FormatAddr(addrY) + " (" + desc + ")" +
+        (fly.hasRel ? " - module-relative, survives restart via " + fly.relModule
+                    : " - heap address, session only (re-scan XYZ after game restart)"));
+    Log("[Fly] Press F7 (or the Toggle Fly button) to fly. Hold SPACE = up, CTRL/C = down. "
+        "Horizontal movement is still the game's normal WASD/stick. God Mode (F1) recommended.");
+}
+
+static void ToggleFly() {
+    // Adopt the Fly entry's resolved address if we do not have one yet
+    // (e.g. it was re-resolved after a re-attach).
+    if (!g_flyYAddr.load()) {
+        for (const auto& e : g_entries) {
+            if (IsFlyEntryName(e.name) && e.address) {
+                g_flyYAddr.store(e.address);
+                g_flyEntryName = e.name;
+                break;
+            }
+        }
+    }
+    bool turningOn = !g_flyEnabled.load();
+    if (turningOn) {
+        uintptr_t addr = g_flyYAddr.load();
+        if (!addr) {
+            Log("[Fly] No Player Y address yet. Use 'Scan XYZ' with the F2 overlay "
+                "coordinates (tutorial in README), or find Y with the Value Finder and "
+                "click 'Use selected entry as Fly Y'.");
+            return;
+        }
+        float y = 0.0f;
+        if (!ReadMem(addr, &y, sizeof(y)) || !std::isfinite(y)) {
+            Log("[Fly] Player Y @ " + FormatAddr(addr) + " is not readable - re-scan XYZ.");
+            g_flyYAddr.store(0);
+            return;
+        }
+        // Re-read the editable speed (m/s) from the UI.
+        if (g_flySpeedEdit) {
+            double s = std::atof(GetText(g_flySpeedEdit).c_str());
+            if (s > 0.5 && s < 100.0) g_flySpeed.store(s);
+        }
+    }
+    g_flyEnabled.store(turningOn);
+    if (g_flyToggleBtn)
+        SetWindowTextA(g_flyToggleBtn, turningOn ? "Fly: ON (F7)" : "Toggle Fly (F7)");
+    Log(turningOn
+            ? "[Fly] ON - SPACE up / CTRL or C down (gamepad A/B in VR Companion). F7 again to land."
+            : "[Fly] OFF - gravity is yours again.");
+    RefreshEntryList();
+    SaveState();
+}
+
 static void ToggleEntry(size_t idx) {
     if (idx >= g_entries.size()) return;
+    // The Fly slot is not a freeze entry: F7 / double-click toggles flight.
+    if (IsFlyEntryName(g_entries[idx].name)) { ToggleFly(); return; }
     g_entries[idx].enabled = !g_entries[idx].enabled;
     Log(std::string("[Hotkey] ") + g_entries[idx].name + (g_entries[idx].enabled ? " freeze ON" : " freeze OFF"));
     RefreshEntryList();
@@ -771,6 +967,108 @@ static void FinderNextScan(ValueType type, ScanMode mode, double operandD, int64
     g_hits.swap(keep);
 }
 
+// ---------------------------------------------------------------- XYZ scan (Fly)
+// Finds consecutive float triples (X,Y,Z) within tolerance of the coordinates
+// from the game's F2 debug overlay. A triple matching on three axes at once
+// is rare in random data, so the candidate list stays small; refine by
+// moving in-game and re-scanning with the new coordinates.
+static bool ReadTriple(uintptr_t base, float& x, float& y, float& z) {
+    uint8_t b[12] = {0};
+    if (!ReadMem(base, b, sizeof(b))) return false;
+    std::memcpy(&x, b, 4);
+    std::memcpy(&y, b + 4, 4);
+    std::memcpy(&z, b + 8, 4);
+    return std::isfinite(x) && std::isfinite(y) && std::isfinite(z);
+}
+
+static bool TripleNear(float x, float y, float z, double cx, double cy, double cz, double tol) {
+    return std::fabs(x - cx) <= tol && std::fabs(y - cy) <= tol && std::fabs(z - cz) <= tol;
+}
+
+static void ScanXYZPass(bool privateOnly, double cx, double cy, double cz, double tol,
+                        std::vector<PosHit>& out, bool& truncated) {
+    const size_t chunkSize = 1 << 20;
+    std::vector<uint8_t> buf(chunkSize + 16);
+    uintptr_t addr = 0;
+    MEMORY_BASIC_INFORMATION mbi = {};
+    while (!truncated && VirtualQueryEx(g_proc, reinterpret_cast<LPCVOID>(addr), &mbi, sizeof(mbi))) {
+        uintptr_t rBase = reinterpret_cast<uintptr_t>(mbi.BaseAddress);
+        uintptr_t rEnd = rBase + mbi.RegionSize;
+        bool typeOk = !privateOnly || mbi.Type == MEM_PRIVATE;
+        if (RegionReadable(mbi) && typeOk) {
+            uintptr_t cur = rBase;
+            while (cur < rEnd && !truncated) {
+                size_t want = static_cast<size_t>(std::min<uintptr_t>(chunkSize + 16, rEnd - cur));
+                SIZE_T got = 0;
+                if (ReadProcessMemory(g_proc, reinterpret_cast<LPCVOID>(cur),
+                                      buf.data(), want, &got) && got >= 12) {
+                    uintptr_t baseOff = cur - rBase;
+                    size_t first = static_cast<size_t>((4 - (baseOff % 4)) % 4);
+                    for (size_t o = first; o + 12 <= got; o += 4) {
+                        float x, y, z;
+                        std::memcpy(&x, buf.data() + o, 4);
+                        std::memcpy(&y, buf.data() + o + 4, 4);
+                        std::memcpy(&z, buf.data() + o + 8, 4);
+                        if (!TripleNear(x, y, z, cx, cy, cz, tol)) continue;
+                        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) continue;
+                        PosHit h;
+                        h.base = static_cast<uint64_t>(cur + o);
+                        h.x = x; h.y = y; h.z = z;
+                        if (!out.empty() && out.back().base == h.base) continue;  // chunk overlap
+                        out.push_back(h);
+                        if (out.size() >= 100000) { truncated = true; break; }
+                    }
+                }
+                cur += chunkSize;
+            }
+        }
+        if (rEnd <= addr) break;
+        addr = rEnd;
+    }
+}
+
+static void RunXYZScan(bool refine) {
+    if (!g_proc) { Log("[Fly] Not attached to the game yet."); return; }
+    if (g_scanning.load()) { Log("[Fly] A scan is already running..."); return; }
+    double cx = std::atof(GetText(g_flyXEdit).c_str());
+    double cy = std::atof(GetText(g_flyYEdit).c_str());
+    double cz = std::atof(GetText(g_flyZEdit).c_str());
+    const double tol = 1.5;  // F2 overlay rounds coordinates; actual floats differ by <1
+    bool doRefine = refine && !g_posHits.empty();
+    g_scanning.store(true);
+    Log(std::string("[Fly] ") + (doRefine ? "Re-scanning XYZ (refining candidates)" : "Scanning XYZ triples") +
+        " near x=" + GetText(g_flyXEdit) + " y=" + GetText(g_flyYEdit) + " z=" + GetText(g_flyZEdit) +
+        " +/-1.5 ...");
+    std::thread([doRefine, cx, cy, cz, tol]() {
+        std::vector<PosHit> local;
+        if (doRefine) {
+            for (const auto& h : g_posHits) {
+                float x, y, z;
+                if (ReadTriple(static_cast<uintptr_t>(h.base), x, y, z) &&
+                    TripleNear(x, y, z, cx, cy, cz, tol)) {
+                    PosHit nh = h;
+                    nh.x = x; nh.y = y; nh.z = z;
+                    local.push_back(nh);
+                }
+            }
+        } else {
+            bool truncated = false;
+            ScanXYZPass(true, cx, cy, cz, tol, local, truncated);  // player object: private heap
+            if (local.empty() && !truncated) {
+                Log("[Fly] No XYZ triple in private memory - widening scan to all readable memory...");
+                ScanXYZPass(false, cx, cy, cz, tol, local, truncated);
+            }
+            if (truncated)
+                Log("[Fly] Too many XYZ candidates (>100,000) - scan stopped. "
+                    "Use more precise coordinates (with decimals from F2) if shown.");
+        }
+        g_posHits.swap(local);
+        g_resultKind = 1;
+        g_scanning.store(false);
+        PostMessageA(g_hwnd, WM_APP_POSDONE, 0, 0);
+    }).detach();
+}
+
 static void RunFinderScan(bool first) {
     if (!g_proc) { Log("[Finder] Not attached to the game yet."); return; }
     if (g_scanning.load()) { Log("[Finder] A scan is already running..."); return; }
@@ -779,6 +1077,7 @@ static void RunFinderScan(bool first) {
                                       ValueType::Int32, ValueType::Int64};
     ValueType type = types[(ti >= 0 && ti < 4) ? ti : 0];
     g_finderType = type;
+    g_resultKind = 0;  // results list shows Value Finder hits again
     std::string vs = GetText(g_findValue);
     double dval = std::atof(vs.c_str());
     int64_t ival = static_cast<int64_t>(std::atoll(vs.c_str()));
@@ -835,7 +1134,8 @@ static void PollGamepad() {
     if (pressed & Y) ToggleEntry(5);
     if (pressed & A) ToggleEntry(6);
     if (pressed & B) ToggleEntry(7);
-    (void)LB; (void)RB;
+    (void)LB;
+    if (pressed & RB) ToggleFly();  // RB toggles Fly; A/B held = up/down (in FlyLoop)
     if (pressed & START) {
         g_windowVisible = !g_windowVisible;
         ShowWindow(g_hwnd, g_windowVisible ? SW_SHOW : SW_HIDE);
@@ -873,6 +1173,7 @@ static void PollHotkeys() {
     for (int i = 0; i < 6; ++i) {
         if (KeyPressedEdge(VK_NUMPAD1 + i)) ToggleEntry(i);
     }
+    if (KeyPressedEdge(VK_NUMPAD7)) ToggleFly();
     if (KeyPressedEdge(VK_F9)) {
         LRESULT c = SendMessageA(g_vrChk, BM_GETCHECK, 0, 0);
         SendMessageA(g_vrChk, BM_SETCHECK, c == BST_CHECKED ? BST_UNCHECKED : BST_CHECKED, 0);
@@ -962,16 +1263,40 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         HWND fb3 = Make(hwnd, "BUTTON", "Add result to freeze list", WS_CHILD | WS_VISIBLE, 400, 314, 360, 24, IDC_ADDRESULT);
         setFont(fb3);
 
-        Make(hwnd, "STATIC", "Log:", WS_CHILD | WS_VISIBLE, 10, 344, 60, 18, 0);
+        // ---- Fly panel: XYZ from the in-game F2 debug overlay ----
+        Make(hwnd, "STATIC", "FLY - enter X/Y/Z from the in-game F2 overlay, Scan XYZ, move, Re-scan, then Use as Fly Y:",
+             WS_CHILD | WS_VISIBLE, 10, 346, 750, 18, 0);
+        Make(hwnd, "STATIC", "X", WS_CHILD | WS_VISIBLE, 10, 370, 16, 18, 0);
+        g_flyXEdit = Make(hwnd, "EDIT", "0", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
+                          28, 368, 65, 22, IDC_FLYX);
+        Make(hwnd, "STATIC", "Y", WS_CHILD | WS_VISIBLE, 100, 370, 16, 18, 0);
+        g_flyYEdit = Make(hwnd, "EDIT", "0", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
+                          118, 368, 65, 22, IDC_FLYY);
+        Make(hwnd, "STATIC", "Z", WS_CHILD | WS_VISIBLE, 190, 370, 16, 18, 0);
+        g_flyZEdit = Make(hwnd, "EDIT", "0", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
+                          208, 368, 65, 22, IDC_FLYZ);
+        Make(hwnd, "STATIC", "Speed (m/s)", WS_CHILD | WS_VISIBLE, 285, 370, 85, 18, 0);
+        g_flySpeedEdit = Make(hwnd, "EDIT", "8", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
+                              372, 368, 50, 22, IDC_FLYSPEED);
+        Make(hwnd, "STATIC", "tolerance +/-1.5 (overlay rounds)", WS_CHILD | WS_VISIBLE, 432, 370, 260, 18, 0);
+        setFont(g_flyXEdit); setFont(g_flyYEdit); setFont(g_flyZEdit); setFont(g_flySpeedEdit);
+
+        HWND flyB1 = Make(hwnd, "BUTTON", "Scan / Re-scan XYZ", WS_CHILD | WS_VISIBLE, 10, 396, 185, 26, IDC_SCANXYZ);
+        HWND flyB2 = Make(hwnd, "BUTTON", "Use XYZ result as Fly Y", WS_CHILD | WS_VISIBLE, 200, 396, 185, 26, IDC_USEFLYXYZ);
+        HWND flyB3 = Make(hwnd, "BUTTON", "Use selected entry as Fly Y", WS_CHILD | WS_VISIBLE, 390, 396, 185, 26, IDC_USEFLYSEL);
+        g_flyToggleBtn = Make(hwnd, "BUTTON", "Toggle Fly (F7)", WS_CHILD | WS_VISIBLE, 580, 396, 180, 26, IDC_TOGGLEFLY);
+        setFont(flyB1); setFont(flyB2); setFont(flyB3); setFont(g_flyToggleBtn);
+
+        Make(hwnd, "STATIC", "Log:", WS_CHILD | WS_VISIBLE, 10, 430, 60, 18, 0);
         g_log = Make(hwnd, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | ES_MULTILINE |
                                      ES_AUTOVSCROLL | ES_READONLY,
-                     10, 364, 750, 260, IDC_LOG);
+                     10, 450, 750, 260, IDC_LOG);
         setFont(g_log);
 
         HWND info = Make(hwnd, "STATIC",
-                           "Hotkeys: INSERT show/hide | END exit | F1-F6 + Numpad1-6 toggle slots | F9 VR mode   "
-                           "VR gamepad: D-Pad/X/Y slots, Start hide/show, Back VR mode",
-                           WS_CHILD | WS_VISIBLE, 10, 630, 750, 18, IDC_HOTKEYINFO);
+                           "Hotkeys: INSERT show/hide | END exit | F1-F6 slots | F7 Fly toggle | F9 VR mode   "
+                           "Fly keys: SPACE up, CTRL/C down | VR gamepad: RB fly, A/B up/down",
+                           WS_CHILD | WS_VISIBLE, 10, 716, 750, 18, IDC_HOTKEYINFO);
         setFont(info);
 
         g_exeDir = ExeDir();
@@ -986,11 +1311,14 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         Log("Presets show 'not found' until their address is known: click a preset, then use the");
         Log("Value Finder (tutorial in README.md): First Scan the current value, change it in-game,");
         Log("Next Scan = Increased/Decreased, repeat until 1 result, then 'Add result to freeze list'.");
+        Log("[Fly] In-game press F2 (dev overlay) and note X/Y/Z, type them in the FLY row, Scan XYZ.");
+        Log("[Fly] Walk somewhere, update X/Y/Z, Scan again to refine to 1 candidate, Use as Fly Y, then F7.");
         if (!g_xinputGetState)
             Log("[VR] XInput not loaded - gamepad hotkeys unavailable (keyboard F1..F6 still work).");
         SetTimer(hwnd, TIMER_ID, 150, nullptr);
         g_stopFreeze.store(false);
         g_freezeThread = std::thread(FreezeLoop);
+        g_flyThread = std::thread(FlyLoop);
         return 0;
     }
     case WM_TIMER: {
@@ -1005,6 +1333,20 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_LOGDONE: {
         std::string* s = reinterpret_cast<std::string*>(lp);
         if (s) { LogDirect(*s); delete s; }
+        return 0;
+    }
+    case WM_APP_POSDONE: {
+        RefreshResultList();
+        g_resultKind = 1;
+        if (g_posHits.empty()) {
+            Log("[Fly] 0 XYZ candidates - double-check the F2 coordinates you typed, then Scan again.");
+        } else if (g_posHits.size() == 1) {
+            Log("[Fly] Exactly 1 XYZ candidate - click 'Use XYZ result as Fly Y', then F7 to fly.");
+        } else {
+            Log("[Fly] " + std::to_string(g_posHits.size()) +
+                " XYZ candidates shown above. Walk to a new spot, update X/Y/Z from F2, "
+                "then click 'Scan / Re-scan XYZ' again to refine.");
+        }
         return 0;
     }
     case WM_APP_SCANDONE: {
@@ -1082,6 +1424,13 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             int sel = static_cast<int>(SendMessageA(g_entryList, LB_GETCURSEL, 0, 0));
             if (sel < 0 || sel >= static_cast<int>(g_entries.size())) break;
             Log("[Freeze] Removed entry: " + g_entries[sel].name);
+            if (g_entries[sel].address &&
+                g_entries[sel].address == g_flyYAddr.load()) {
+                g_flyEnabled.store(false);
+                g_flyYAddr.store(0);
+                if (g_flyToggleBtn) SetWindowTextA(g_flyToggleBtn, "Toggle Fly (F7)");
+                Log("[Fly] Fly Y source entry removed - Fly disabled.");
+            }
             g_entries.erase(g_entries.begin() + sel);
             RefreshEntryList();
             SaveState();
@@ -1100,11 +1449,70 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             break;
         case IDC_RESULTS:
             if (code == LBN_DBLCLK) {
-                SendMessageA(hwnd, WM_COMMAND, MAKEWPARAM(IDC_ADDRESULT, BN_CLICKED),
+                SendMessageA(hwnd, WM_COMMAND,
+                             MAKEWPARAM(g_resultKind == 1 ? IDC_USEFLYXYZ : IDC_ADDRESULT, BN_CLICKED),
                              reinterpret_cast<LPARAM>(lp));
             }
             break;
+        case IDC_SCANXYZ:
+            RunXYZScan(!g_posHits.empty());
+            break;
+        case IDC_FLYSPEED:
+            if (code == EN_CHANGE) {
+                double s = std::atof(GetText(g_flySpeedEdit).c_str());
+                if (s > 0.5 && s < 100.0) g_flySpeed.store(s);
+            }
+            break;
+        case IDC_USEFLYXYZ: {
+            if (g_resultKind != 1 || g_posHits.empty()) {
+                Log("[Fly] Run 'Scan / Re-scan XYZ' first, then pick a POS result.");
+                break;
+            }
+            int sel = static_cast<int>(SendMessageA(g_resultList, LB_GETCURSEL, 0, 0));
+            if (sel < 0 || sel >= static_cast<int>(g_posHits.size())) {
+                if (g_posHits.size() == 1) sel = 0;
+                else { Log("[Fly] Select one POS candidate first (double-click also works)."); break; }
+            }
+            const PosHit& h = g_posHits[static_cast<size_t>(sel)];
+            char desc[128];
+            std::snprintf(desc, sizeof(desc), "XYZ scan x=%.2f y=%.2f z=%.2f", h.x, h.y, h.z);
+            SetFlyYAddress(static_cast<uintptr_t>(h.base + 4), desc);
+            break;
+        }
+        case IDC_USEFLYSEL: {
+            int sel = static_cast<int>(SendMessageA(g_entryList, LB_GETCURSEL, 0, 0));
+            if (sel < 0 || sel >= static_cast<int>(g_entries.size())) {
+                Log("[Fly] Select an entry first (find Player Y with the Value Finder, add it, select it here).");
+                break;
+            }
+            Entry& e = g_entries[static_cast<size_t>(sel)];
+            if (!e.address) {
+                Log("[Fly] Selected entry '" + e.name + "' has no resolved address yet.");
+                break;
+            }
+            if (e.type != ValueType::Float) {
+                Log("[Fly] Player Y must be a float entry - selected type is " + std::string(ValueTypeName(e.type)) + ".");
+                break;
+            }
+            uintptr_t addr = e.address;
+            std::string nm = e.name;
+            SetFlyYAddress(addr, "selected entry " + nm);
+            // The source entry must not also freeze-fight the Fly loop.
+            if (sel < static_cast<int>(g_entries.size()) && g_entries[static_cast<size_t>(sel)].enabled) {
+                g_entries[static_cast<size_t>(sel)].enabled = false;
+                RefreshEntryList();
+            }
+            break;
+        }
+        case IDC_TOGGLEFLY:
+            ToggleFly();
+            break;
         case IDC_ADDRESULT: {
+            if (g_resultKind == 1) {  // POS list is showing: Add means "use as Fly Y"
+                SendMessageA(hwnd, WM_COMMAND, MAKEWPARAM(IDC_USEFLYXYZ, BN_CLICKED),
+                             reinterpret_cast<LPARAM>(lp));
+                break;
+            }
             int sel = static_cast<int>(SendMessageA(g_resultList, LB_GETCURSEL, 0, 0));
             // IDC_CLEARFINDER button has no visible control; clear via re-First-Scan.
             if (sel < 0 || sel >= static_cast<int>(g_hits.size())) {
@@ -1150,6 +1558,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         KillTimer(hwnd, TIMER_ID);
         SaveState();
         g_stopFreeze.store(true);
+        if (g_flyThread.joinable()) g_flyThread.join();
         if (g_freezeThread.joinable()) g_freezeThread.join();
         if (g_proc) { CloseHandle(g_proc); g_proc = nullptr; }
         DestroyWindow(hwnd);
@@ -1172,7 +1581,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
 
     HWND hwnd = CreateWindowA(wc.lpszClassName, "The Forest Trainer v1.12 - Default + VR",
                               WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-                              CW_USEDEFAULT, CW_USEDEFAULT, 780, 685,
+                              CW_USEDEFAULT, CW_USEDEFAULT, 780, 775,
                               nullptr, nullptr, hInst, nullptr);
     if (!hwnd) return 1;
     ShowWindow(hwnd, nShow);

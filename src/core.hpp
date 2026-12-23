@@ -210,6 +210,23 @@ inline bool CompareInt(int64_t cur, int64_t prev, int64_t operand, ScanMode mode
     return false;
 }
 
+// ---------- Fly mode ----------
+// Altitude is stepped in trainer space, then written to the player-Y float.
+// Clamped so a wrong/stale address can never be written a absurd height.
+inline double ClampFlyAltitude(double y) {
+    if (y < -1000.0) return -1000.0;
+    if (y > 5000.0) return 5000.0;
+    return y;
+}
+
+inline double StepFlyAltitude(double y, bool up, bool down, double speed,
+                              double dtSeconds) {
+    if (dtSeconds < 0.0 || speed < 0.0) dtSeconds = 0.0;
+    if (up && !down) y += speed * dtSeconds;
+    if (down && !up) y -= speed * dtSeconds;
+    return ClampFlyAltitude(y);
+}
+
 // ---------- Small text helpers ----------
 inline uint64_t ParseUnsigned(const std::string& s, bool& ok) {
     ok = false;
