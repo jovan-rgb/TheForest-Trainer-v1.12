@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.12.4
+
+- **Build No Resource + Instant Build (BuildHack)**: memakai flag game
+  aslinya `Cheats.Creative` (yang di-toggle command console `buildhack`).
+  Plugin BepInEx: `F8`/`F9` + config `BuildNoResource`/`InstantBuild`,
+  di-OR ke satu field `Cheats.Creative` via reflection. Trainer external:
+  slot `F8`/`F9` type byte (tipe byte/bool baru di Value Finder) untuk
+  flag yang sama; VR toggle pindah `F9` → `F10`. Keduanya memang satu
+  switch di game: tanpa resource dan pengisian blueprint super cepat
+  saat tombol Build ditahan.
+
 ## v1.12.3
 
 - Rilis: plugin BepInEx kini juga tersedia sebagai asset terpisah langsung

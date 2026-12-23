@@ -66,6 +66,12 @@ int main() {
     WriteValue(cell, ValueType::Int64, 0, 5000000000LL);
     CHECK(ReadAsInt(cell, ValueType::Int64) == 5000000000LL, "int64 round-trip");
     CHECK(ValueSize(ValueType::Float) == 4 && ValueSize(ValueType::Int64) == 8, "value sizes");
+    WriteValue(cell, ValueType::Byte, 0, 1);
+    CHECK(ReadAsInt(cell, ValueType::Byte) == 1 && ValueSize(ValueType::Byte) == 1, "byte bool true round-trip");
+    WriteValue(cell, ValueType::Byte, 0, 0);
+    CHECK(ReadAsInt(cell, ValueType::Byte) == 0, "byte bool false round-trip");
+    WriteValue(cell, ValueType::Byte, 200, 200);
+    CHECK(ReadAsInt(cell, ValueType::Byte) == 200, "byte 200 round-trip");
 
     // --- Finder comparisons ---
     CHECK(CompareFloat(100.0, 0, 100.0, ScanMode::Exact), "float exact match");
@@ -97,6 +103,8 @@ int main() {
 
     ValueType vt;
     CHECK(ParseValueType("FLOAT", vt) && vt == ValueType::Float, "type parse case-insensitive");
+    CHECK(ParseValueType("byte", vt) && vt == ValueType::Byte, "type parse byte");
+    CHECK(ParseValueType("bool", vt) && vt == ValueType::Byte, "type parse bool as byte");
     CHECK(!ParseValueType("bogus", vt), "bogus type rejected");
 
     if (g_failures == 0) {

@@ -230,6 +230,13 @@ static bool IsFlyEntryName(const std::string& n) {
     return n.size() >= 4 && n.compare(0, 4, "Fly:") == 0;
 }
 
+// Both Build entries map to the game's single BuildHack flag
+// (Cheats.Creative, the dev-console `buildhack`): it disables resource
+// costs AND makes ingredient delivery fast while Build is held.
+static bool IsBuildEntryName(const std::string& n) {
+    return n.size() >= 6 && n.compare(0, 6, "Build:") == 0;
+}
+
 static std::string FormatAddr(uintptr_t a) {
     char buf[32];
     std::snprintf(buf, sizeof(buf), "0x%llX", static_cast<unsigned long long>(a));
@@ -518,15 +525,22 @@ static std::string ProfileFilePath(int idx) {
 
 static void AddBuiltInPresets() {
     const char* names[] = {"Health (God Mode)", "Stamina", "Hunger",
-                           "Thirst",         "Sanity",  "Armor", "Fly: Player Y"};
+                           "Thirst",         "Sanity",  "Armor", "Fly: Player Y",
+                           "Build: No Resource (BuildHack)", "Build: Instant Build (BuildHack)"};
     g_entries.clear();
-    g_profileEntryCount = 7;
+    g_profileEntryCount = 9;
     for (auto n : names) {
         Entry e;
         e.name = n;
-        e.type = ValueType::Float;
-        e.freezeD = IsFlyEntryName(e.name) ? 0.0 : 100.0;
-        e.freezeI = IsFlyEntryName(e.name) ? 0 : 100;
+        if (IsBuildEntryName(e.name)) {
+            e.type = ValueType::Byte;
+            e.freezeD = 1.0;
+            e.freezeI = 1;
+        } else {
+            e.type = ValueType::Float;
+            e.freezeD = IsFlyEntryName(e.name) ? 0.0 : 100.0;
+            e.freezeI = IsFlyEntryName(e.name) ? 0 : 100;
+        }
         g_entries.push_back(e);
     }
 }
@@ -625,6 +639,14 @@ static void LoadStateIntoEntries() {
     // Fly is driven by its own loop, never by the freeze list.
     for (auto& e : g_entries)
         if (IsFlyEntryName(e.name)) e.enabled = false;
+    // The two Build entries are one shared game flag: restore them in sync.
+    {
+        bool anyBuildOn = false;
+        for (const auto& e : g_entries)
+            if (IsBuildEntryName(e.name) && e.enabled) anyBuildOn = true;
+        for (auto& e : g_entries)
+            if (IsBuildEntryName(e.name)) e.enabled = anyBuildOn;
+    }
     long cc = GetPrivateProfileIntA("Meta", "CustomCount", 0, path.c_str());
     for (long i = 0; i < cc; ++i) {
         std::string sec = "Custom" + std::to_string(i);
@@ -883,6 +905,44 @@ static void ToggleEntry(size_t idx) {
     if (idx >= g_entries.size()) return;
     // The Fly slot is not a freeze entry: F7 / double-click toggles flight.
     if (IsFlyEntryName(g_entries[idx].name)) { ToggleFly(); return; }
+    // Both Build slots drive ONE game flag (Cheats.Creative / dev-console
+    // `buildhack`): No Resource and Instant Build always switch together,
+    // exactly like the game's own buildhack. F8 and F9 are the same switch.
+    if (IsBuildEntryName(g_entries[idx].name)) {
+        uintptr_t sharedAddr = 0;
+        bool anyOn = false;
+        for (const auto& e : g_entries) {
+            if (!IsBuildEntryName(e.name)) continue;
+            if (e.enabled) anyOn = true;
+            if (!sharedAddr && e.address) sharedAddr = e.address;
+        }
+        bool turningOn = !anyOn;
+        if (turningOn && !sharedAddr) {
+            Log("[Build] BuildHack flag address not found yet. Find it once with the "
+                "Value Finder: type byte, scan 0, in-game dev console 'buildhack on', "
+                "Next Scan exact 1 (tutorial in README), then assign/use that byte entry - "
+                "or add a Pattern/Pointer for it in profiles/*.ini.");
+            return;
+        }
+        for (auto& e : g_entries) {
+            if (!IsBuildEntryName(e.name)) continue;
+            e.enabled = turningOn;
+            if (sharedAddr && !e.address) e.address = sharedAddr;
+            e.type = ValueType::Byte;
+            e.freezeI = 1;
+            e.freezeD = 1.0;
+        }
+        if (!turningOn && sharedAddr) {
+            uint8_t zero = 0;
+            WriteMem(sharedAddr, &zero, 1);  // restore normal resource costs immediately
+        }
+        Log(turningOn
+                ? "[Build] BuildHack ON (No Resource + Instant Build) - hold the in-game Build button to fill blueprints fast."
+                : "[Build] BuildHack OFF - normal resource costs restored.");
+        RefreshEntryList();
+        SaveState();
+        return;
+    }
     g_entries[idx].enabled = !g_entries[idx].enabled;
     Log(std::string("[Hotkey] ") + g_entries[idx].name + (g_entries[idx].enabled ? " freeze ON" : " freeze OFF"));
     RefreshEntryList();
@@ -1073,9 +1133,9 @@ static void RunFinderScan(bool first) {
     if (!g_proc) { Log("[Finder] Not attached to the game yet."); return; }
     if (g_scanning.load()) { Log("[Finder] A scan is already running..."); return; }
     int ti = static_cast<int>(SendMessageA(g_typeCombo, CB_GETCURSEL, 0, 0));
-    static const ValueType types[] = {ValueType::Float, ValueType::Double,
-                                      ValueType::Int32, ValueType::Int64};
-    ValueType type = types[(ti >= 0 && ti < 4) ? ti : 0];
+    static const ValueType types[] = {ValueType::Float, ValueType::Double, ValueType::Int32,
+                                      ValueType::Int64, ValueType::Byte};
+    ValueType type = types[(ti >= 0 && ti < 5) ? ti : 0];
     g_finderType = type;
     g_resultKind = 0;  // results list shows Value Finder hits again
     std::string vs = GetText(g_findValue);
@@ -1134,7 +1194,7 @@ static void PollGamepad() {
     if (pressed & Y) ToggleEntry(5);
     if (pressed & A) ToggleEntry(6);
     if (pressed & B) ToggleEntry(7);
-    (void)LB;
+    if (pressed & LB) ToggleEntry(7);  // LB toggles BuildHack (No Resource + Instant Build)
     if (pressed & RB) ToggleFly();  // RB toggles Fly; A/B held = up/down (in FlyLoop)
     if (pressed & START) {
         g_windowVisible = !g_windowVisible;
@@ -1166,7 +1226,7 @@ static void PollHotkeys() {
         PostMessageA(g_hwnd, WM_CLOSE, 0, 0);
         return;
     }
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 9; ++i) {  // F1..F9 = entries 0..8 (F8/F9 are the BuildHack pair)
         if (KeyPressedEdge(VK_F1 + i)) ToggleEntry(i);
     }
     // Numpad mirrors F1..F6 (handy with a VR keyboard / one hand free).
@@ -1174,7 +1234,9 @@ static void PollHotkeys() {
         if (KeyPressedEdge(VK_NUMPAD1 + i)) ToggleEntry(i);
     }
     if (KeyPressedEdge(VK_NUMPAD7)) ToggleFly();
-    if (KeyPressedEdge(VK_F9)) {
+    if (KeyPressedEdge(VK_NUMPAD8)) ToggleEntry(7);
+    if (KeyPressedEdge(VK_NUMPAD9)) ToggleEntry(8);
+    if (KeyPressedEdge(VK_F10)) {  // VR mode moved F9 -> F10 (F9 is Instant Build now)
         LRESULT c = SendMessageA(g_vrChk, BM_GETCHECK, 0, 0);
         SendMessageA(g_vrChk, BM_SETCHECK, c == BST_CHECKED ? BST_UNCHECKED : BST_CHECKED, 0);
         SendMessageA(g_hwnd, WM_COMMAND, MAKEWPARAM(IDC_VRCHK, BN_CLICKED),
@@ -1237,6 +1299,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SendMessageA(g_typeCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("double"));
         SendMessageA(g_typeCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("int32"));
         SendMessageA(g_typeCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("int64"));
+        SendMessageA(g_typeCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("byte/bool"));
         SendMessageA(g_typeCombo, CB_SETCURSEL, 0, 0);
         setFont(g_typeCombo);
 
@@ -1294,8 +1357,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         setFont(g_log);
 
         HWND info = Make(hwnd, "STATIC",
-                           "Hotkeys: INSERT show/hide | END exit | F1-F6 slots | F7 Fly toggle | F9 VR mode   "
-                           "Fly keys: SPACE up, CTRL/C down | VR gamepad: RB fly, A/B up/down",
+                           "Hotkeys: INSERT show/hide | END exit | F1-F6 slots | F7 Fly | F8/F9 BuildHack | F10 VR mode   "
+                           "Fly keys: SPACE up, CTRL/C down | VR gamepad: RB fly, LB BuildHack, A/B up/down",
                            WS_CHILD | WS_VISIBLE, 10, 716, 750, 18, IDC_HOTKEYINFO);
         setFont(info);
 
@@ -1313,6 +1376,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         Log("Next Scan = Increased/Decreased, repeat until 1 result, then 'Add result to freeze list'.");
         Log("[Fly] In-game press F2 (dev overlay) and note X/Y/Z, type them in the FLY row, Scan XYZ.");
         Log("[Fly] Walk somewhere, update X/Y/Z, Scan again to refine to 1 candidate, Use as Fly Y, then F7.");
+        Log("[Build] F8/F9 = BuildHack (No Resource + Instant Build, one shared game flag). VR mode is now F10.");
         if (!g_xinputGetState)
             Log("[VR] XInput not loaded - gamepad hotkeys unavailable (keyboard F1..F6 still work).");
         SetTimer(hwnd, TIMER_ID, 150, nullptr);

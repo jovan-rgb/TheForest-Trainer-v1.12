@@ -54,7 +54,12 @@ README.md / CHANGELOG.md / LICENSE
   VR mode. Keyboard tetap jalan.
 - **Persistensi** `trainer.ini` di folder exe: nilai freeze, status ON/OFF,
   dan entry custom yang module-relative ikut tersimpan antar sesi.
-- Hotkey global: `INSERT` show/hide, `END` keluar, `F9` toggle VR mode, `F7` Fly.
+- **BuildHack (`F8`/`F9`)**: No Resource + Instant Build — satu flag game
+  yang sama (`Cheats.Creative`, seperti command console `buildhack`).
+  `F8` Build No Resource, `F9` Instant Build; di external trainer keduanya
+  menyalakan/mematikan flag yang sama (game memang hanya punya satu flag).
+- Hotkey global: `INSERT` show/hide, `END` keluar, `F10` toggle VR mode
+  (sebelumnya F9), `F7` Fly.
 
 ## Fly Mode (F7)
 
@@ -83,6 +88,33 @@ seperti biasa.
 Catatan: alamat Y hasil scan bersifat sesi (heap) — setelah game ditutup
 biasanya harus scan XYZ ulang. Jangan klik freeze untuk entry
 `Fly: Player Y`; entry itu khusus penanda alamat Fly, bukan freeze biasa.
+
+## Build No Resource + Instant Build (BuildHack)
+
+Dua fitur ini di game aslinya **satu flag yang sama**: `Cheats.Creative`,
+yang juga di-toggle command console `buildhack on/off`. Flag itu yang
+membuat blueprint tidak memeriksa/memakan resource, dan membuat
+pengisian ingredient jadi sangat cepat saat tombol Build ditahan
+(kira-kira per 0,065 detik per ingredient — itulah "instant" versi game).
+
+- **Plugin BepInEx**: `F8` = Build No Resource, `F9` = Instant Build
+  (atau toggle `BuildNoResource`/`InstantBuild` di config). Keduanya
+  di-OR ke `Cheats.Creative`, jadi salah satu ON saja sudah mengaktifkan
+  keduanya — persis seperti `buildhack on` di console game.
+- **Trainer external**: slot `F8`/`F9` juga satu switch yang sama.
+  Sekali saja temukan alamat byte flag-nya:
+  1. Di game, aktifkan dev console (`developermodeon` di menu utama,
+     `F1` in-game) lalu ketik `buildhack off` (pastikan mati dulu).
+  2. Di trainer, Value Finder tipe **byte/bool**, value `0` → **First Scan**.
+  3. Di game ketik `buildhack on` → di trainer mode **Exact** value `1` →
+     **Next Scan**. Balik `buildhack off` → Next Scan exact `0`, ulangi
+     sampai tersisa 1 hasil.
+  4. Tambahkan hasil itu ke freeze list dengan nilai `1` — atau tempel
+     alamatnya ke slot Build lewat profile `.ini` bila sudah dapat
+     pattern/pointer-nya.
+  
+  Setelah itu `F8`/`F9` (atau entry byte itu) menyalakan flag-nya;
+  mematikannya menulis `0` lagi sehingga biaya resource normal kembali.
 
 ## Aman dipakai di Steam?
 

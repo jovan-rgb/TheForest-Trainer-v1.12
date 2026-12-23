@@ -13,7 +13,7 @@
 
 namespace tfcore {
 
-enum class ValueType { Float, Double, Int32, UInt32, Int64 };
+enum class ValueType { Float, Double, Int32, UInt32, Int64, Byte };
 
 inline size_t ValueSize(ValueType t) {
     switch (t) {
@@ -22,6 +22,7 @@ inline size_t ValueSize(ValueType t) {
         case ValueType::Int32:  return 4;
         case ValueType::UInt32: return 4;
         case ValueType::Int64:  return 8;
+        case ValueType::Byte:   return 1;
     }
     return 4;
 }
@@ -33,6 +34,7 @@ inline const char* ValueTypeName(ValueType t) {
         case ValueType::Int32:  return "int32";
         case ValueType::UInt32: return "uint32";
         case ValueType::Int64:  return "int64";
+        case ValueType::Byte:   return "byte";
     }
     return "float";
 }
@@ -45,6 +47,7 @@ inline bool ParseValueType(const std::string& s, ValueType& out) {
     if (v == "int32" || v == "int")      { out = ValueType::Int32;  return true; }
     if (v == "uint32" || v == "uint")    { out = ValueType::UInt32; return true; }
     if (v == "int64" || v == "long")     { out = ValueType::Int64;  return true; }
+    if (v == "byte" || v == "bool" || v == "uint8") { out = ValueType::Byte; return true; }
     return false;
 }
 
@@ -124,6 +127,7 @@ inline double ReadAsDouble(const uint8_t* p, ValueType t) {
         case ValueType::Int32:  { int32_t v;  std::memcpy(&v, p, 4); return static_cast<double>(v); }
         case ValueType::UInt32: { uint32_t v; std::memcpy(&v, p, 4); return static_cast<double>(v); }
         case ValueType::Int64:  { int64_t v;  std::memcpy(&v, p, 8); return static_cast<double>(v); }
+        case ValueType::Byte:   { return static_cast<double>(p[0]); }
     }
     return 0.0;
 }
@@ -137,6 +141,7 @@ inline int64_t ReadAsInt(const uint8_t* p, ValueType t) {
         case ValueType::Int32:  { int32_t v;  std::memcpy(&v, p, 4); return v; }
         case ValueType::UInt32: { uint32_t v; std::memcpy(&v, p, 4); return static_cast<int64_t>(v); }
         case ValueType::Int64:  { int64_t v;  std::memcpy(&v, p, 8); return v; }
+        case ValueType::Byte:   { return static_cast<int64_t>(p[0]); }
     }
     return 0;
 }
@@ -148,6 +153,7 @@ inline void WriteValue(uint8_t* p, ValueType t, double dval, int64_t ival) {
         case ValueType::Int32:  { int32_t v = static_cast<int32_t>(ival); std::memcpy(p, &v, 4); break; }
         case ValueType::UInt32: { uint32_t v = static_cast<uint32_t>(ival); std::memcpy(p, &v, 4); break; }
         case ValueType::Int64:  { int64_t v = ival; std::memcpy(p, &v, 8); break; }
+        case ValueType::Byte:   { p[0] = static_cast<uint8_t>(ival != 0 ? ival : static_cast<int64_t>(dval)); break; }
     }
 }
 

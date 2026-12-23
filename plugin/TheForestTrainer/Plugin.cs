@@ -21,11 +21,12 @@ using UnityEngine;
 
 namespace TheForestTrainer
 {
-    [BepInPlugin("jovanrgb.theforesttrainer", "The Forest Trainer (BepInEx)", "1.12.3")]
+    [BepInPlugin("jovanrgb.theforesttrainer", "The Forest Trainer (BepInEx)", "1.12.4")]
     public class TheForestTrainerPlugin : BaseUnityPlugin
     {
         // ---------- config ----------
         private ConfigEntry<bool> _god, _stamina, _hunger, _thirst, _sanity, _armor;
+        private ConfigEntry<bool> _buildNoRes, _instantBuild;
         private ConfigEntry<float> _godVal, _staminaVal, _hungerVal, _thirstVal, _sanityVal, _armorVal;
         private ConfigEntry<float> _flySpeed;
 
@@ -37,6 +38,18 @@ namespace TheForestTrainer
         private object _statsInstance;
         private readonly List<StatBinding> _bindings = new List<StatBinding>();
         private bool _bindingsLogged;
+
+        // BuildHack: the game's own dev-console flag (Cheats.Creative).
+        // One static bool gates BOTH no-resource building and fast/instant
+        // ingredient delivery in the game's construction code, so the two
+        // toggles below simply OR into that single field.
+        private Type _cheatsType;
+        private FieldInfo _creativeField;
+        private PropertyInfo _creativeProp;
+        private bool _buildBoundLogged;
+        private bool _statsWarned;
+        private bool _buildHackStateKnown;
+        private bool _buildHackState;
 
         private Transform _playerRoot;
         private Component _charController;
@@ -81,6 +94,10 @@ namespace TheForestTrainer
             _thirst = Config.Bind("Toggles", "Thirst", false, "Freeze thirst (hotkey F4)");
             _sanity = Config.Bind("Toggles", "Sanity", false, "Freeze sanity (hotkey F5)");
             _armor = Config.Bind("Toggles", "Armor", false, "Freeze armor (hotkey F6)");
+            _buildNoRes = Config.Bind("Toggles", "BuildNoResource", false,
+                "Build without consuming resources - game BuildHack flag Cheats.Creative (hotkey F8)");
+            _instantBuild = Config.Bind("Toggles", "InstantBuild", false,
+                "Instant/fast building - same BuildHack flag Cheats.Creative; hold the Build button to fill blueprints fast (hotkey F9)");
 
             _godVal = Config.Bind("Values", "Health", 100f, "Health freeze value");
             _staminaVal = Config.Bind("Values", "Stamina", 100f, "Stamina freeze value");
@@ -91,7 +108,7 @@ namespace TheForestTrainer
             _flySpeed = Config.Bind("Fly", "Speed", 8f, "Fly speed in m/s (hotkey F7 toggles Fly)");
 
             Logger.LogInfo("The Forest Trainer (BepInEx) loaded.");
-            Logger.LogInfo("Hotkeys: F1 God, F2 Stamina, F3 Hunger, F4 Thirst, F5 Sanity, F6 Armor, F7 Fly.");
+            Logger.LogInfo("Hotkeys: F1 God, F2 Stamina, F3 Hunger, F4 Thirst, F5 Sanity, F6 Armor, F7 Fly, F8 Build No Resource, F9 Instant Build.");
             Logger.LogInfo("Fly keys while flying: Space up, LeftCtrl/C down. Close the dev console (F1) before using hotkeys.");
             InitInputReflection();
             InitGameTypes();
@@ -100,6 +117,7 @@ namespace TheForestTrainer
         private void OnDestroy()
         {
             if (_flyOn) SetCharControllerEnabled(true);
+            SetCreative(false);  // never leave BuildHack on after unload
         }
 
         private void Update()
@@ -113,6 +131,8 @@ namespace TheForestTrainer
             if (KeyDown("F5")) Toggle(_sanity, "Sanity");
             if (KeyDown("F6")) Toggle(_armor, "Armor");
             if (KeyDown("F7")) ToggleFly();
+            if (KeyDown("F8")) Toggle(_buildNoRes, "Build: No Resource");
+            if (KeyDown("F9")) Toggle(_instantBuild, "Build: Instant Build");
 
             if (_flyOn) FlyStep();
 
@@ -126,6 +146,7 @@ namespace TheForestTrainer
             {
                 _nextFreezeAt = now + 0.1f;
                 ApplyStats();
+                ApplyBuildHack();
             }
         }
 
@@ -138,15 +159,63 @@ namespace TheForestTrainer
         // ================= stats (reflection over game types) =================
         private void InitGameTypes()
         {
-            _statsType = FindTypeByName("PlayerStats");
+            if (_statsType == null) _statsType = FindTypeByName("PlayerStats");
             _charControllerType = FindType("UnityEngine.CharacterController");
-            if (_statsType == null)
+            if (_statsType == null && !_statsWarned)
+            {
+                _statsWarned = true;
                 Logger.LogWarning("PlayerStats type not found yet (in menu? it retries while playing).");
+            }
+            // Bound the BuildHack flag: Cheats.Creative (static bool), the
+            // exact field the dev-console `buildhack` command toggles.
+            if (_cheatsType == null) _cheatsType = FindTypeByName("Cheats");
+            if (_cheatsType != null && _creativeField == null && _creativeProp == null)
+            {
+                const BindingFlags flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+                FieldInfo f = _cheatsType.GetField("Creative", flags);
+                if (f != null && f.FieldType == typeof(bool)) _creativeField = f;
+                else
+                {
+                    PropertyInfo p = _cheatsType.GetProperty("Creative", flags);
+                    if (p != null && p.PropertyType == typeof(bool) && p.CanWrite) _creativeProp = p;
+                }
+                if ((_creativeField != null || _creativeProp != null) && !_buildBoundLogged)
+                {
+                    _buildBoundLogged = true;
+                    Logger.LogInfo("BuildHack bound: Cheats.Creative - drives both No Resource and Instant Build "
+                        + "(same flag as the dev-console 'buildhack' command).");
+                }
+            }
+        }
+
+        private bool SetCreative(bool value)
+        {
+            try
+            {
+                if (_creativeField != null) { _creativeField.SetValue(null, value); return true; }
+                if (_creativeProp != null) { _creativeProp.SetValue(null, value, null); return true; }
+            }
+            catch (Exception) { }
+            return false;
+        }
+
+        private void ApplyBuildHack()
+        {
+            if (_creativeField == null && _creativeProp == null) return;
+            bool want = (_buildNoRes != null && _buildNoRes.Value)
+                     || (_instantBuild != null && _instantBuild.Value);
+            if (!SetCreative(want)) return;
+            if (!_buildHackStateKnown || _buildHackState != want)
+            {
+                _buildHackStateKnown = true;
+                _buildHackState = want;
+                Logger.LogInfo("BuildHack (No Resource + Instant Build) " + (want ? "ON" : "OFF"));
+            }
         }
 
         private void TryResolveStats()
         {
-            if (_statsType == null) InitGameTypes();
+            if (_statsType == null || (_creativeField == null && _creativeProp == null)) InitGameTypes();
             if (_statsType == null) return;
 
             object found = GetSingleton(_statsType);
