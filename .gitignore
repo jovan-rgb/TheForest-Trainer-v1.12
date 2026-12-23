@@ -1,5 +1,8 @@
 build/
 dist/
+.deps/
+plugin/**/bin/
+plugin/**/obj/
 *.zip
 *.sha256
 trainer.ini

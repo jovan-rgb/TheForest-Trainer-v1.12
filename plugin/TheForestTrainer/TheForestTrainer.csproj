@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <AssemblyName>TheForestTrainer</AssemblyName>
+    <RootNamespace>TheForestTrainer</RootNamespace>
+    <LangVersion>7.3</LangVersion>
+    <!-- Path to a real BepInEx.dll used only as a compile-time reference.
+         CI downloads BepInEx 5.4.23.5 and passes -p:BepInExDll=<path>.
+         The DLL is NOT shipped; the BepInEx pack in the game folder
+         provides it at runtime. -->
+    <BepInExDll Condition="'$(BepInExDll)' == ''">..\..\.deps\BepInEx.dll</BepInExDll>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net472" Version="1.0.3" PrivateAssets="All" />
+    <Reference Include="BepInEx">
+      <HintPath>$(BepInExDll)</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Compile-time-only UnityEngine stub (same simple assembly name as the
+         game's real UnityEngine.dll). Not shipped with the plugin. -->
+    <ProjectReference Include="..\stubs\UnityEngine.csproj" />
+  </ItemGroup>
+</Project>

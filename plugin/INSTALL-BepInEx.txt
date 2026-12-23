@@ -1,0 +1,41 @@
+The Forest Trainer - versi plugin BepInEx (sistem copy file)
+=============================================================
+
+File ini untuk pengguna yang memasang BepInEx Pack. Trainer juga tersedia
+sebagai aplikasi external (.exe) di release yang sama - dua versi, pilih satu.
+
+Syarat
+------
+- The Forest (Steam) versi 1.12, BepInEx 5 terpasang di folder game
+  (BepInEx Pack: copy isi zip pack ke folder game
+  ...\Steam\steamapps\common\The Forest\ lalu launch game lewat Steam
+  sekali agar folder BepInEx\ terbuat).
+
+Pasang (copy file)
+------------------
+1. Tutup game.
+2. Copy file berikut dari zip ini:
+       BepInEx\plugins\TheForestTrainer.dll
+   ke folder game kamu:
+       ...\Steam\steamapps\common\The Forest\BepInEx\plugins\
+   (gabung/merge folder BepInEx\plugins\ bila ditanya - JANGAN menimpa
+   isi pack-nya, folder plugins memang tempat DLL mod.)
+3. Jalankan The Forest lewat Steam seperti biasa. BepInEx memuat DLL ini
+   otomatis saat game start. Cek log di BepInEx\LogOutput.log bila perlu,
+   dan pengaturan di BepInEx\config\jovanrgb.theforesttrainer.cfg
+   (nilai freeze, kecepatan Fly) - edit saat game tutup.
+
+Pakai
+-----
+Hotkey: F1 God Mode, F2 Stamina, F3 Hunger, F4 Thirst, F5 Sanity,
+F6 Armor, F7 Fly (Space naik, LeftCtrl/C turun). Tutup console
+developer game (F1 di game) sebelum memakai hotkey di atas agar tidak
+bentrok. Aktif/nonaktif juga bisa lewat config (bagian [Toggles]).
+
+Catatan
+-------
+- Plugin ini membaca field game lewat reflection saat runtime, jadi tidak
+  ada file game yang diubah. Uninstall = hapus TheForestTrainer.dll dari
+  BepInEx\plugins\.
+- Single-player / co-op privat seizin host saja. Lihat README repo
+  (bagian "Aman dipakai di Steam?").

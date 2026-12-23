@@ -26,12 +26,26 @@ jobs:
         shell: pwsh
         run: ./build/bin/Release/test_core.exe
 
+      - name: Download BepInEx (compile reference only)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path .deps | Out-Null
+          Invoke-WebRequest https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.5/BepInEx_win_x64_5.4.23.5.zip -OutFile .deps/bepinex.zip
+          Expand-Archive .deps/bepinex.zip .deps/bepinex -Force
+          Copy-Item .deps/bepinex/BepInEx/core/BepInEx.dll .deps/BepInEx.dll
+
+      - name: Build BepInEx plugin
+        shell: pwsh
+        run: dotnet build plugin/TheForestTrainer -c Release "-p:BepInExDll=$PWD/.deps/BepInEx.dll"
+
       - name: Package release zip + SHA256
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist/profiles | Out-Null
+          New-Item -ItemType Directory -Force -Path dist/profiles, dist/BepInEx/plugins | Out-Null
           Copy-Item build/bin/Release/TheForestTrainer-v1.12.exe dist/
           Copy-Item profiles/*.ini dist/profiles/
+          Copy-Item plugin/TheForestTrainer/bin/Release/net472/TheForestTrainer.dll dist/BepInEx/plugins/
+          Copy-Item plugin/INSTALL-BepInEx.txt dist/
           Copy-Item README.md, CHANGELOG.md, LICENSE dist/ -ErrorAction SilentlyContinue
           Compress-Archive -Path dist/* -DestinationPath TheForestTrainer-v1.12-windows.zip -Force
           $h = Get-FileHash TheForestTrainer-v1.12-windows.zip -Algorithm SHA256
@@ -62,6 +76,8 @@ jobs:
             - Built-in Cheat-Engine-style **Value Finder**: scan any stat (Health, Stamina, Hunger, Thirst, Sanity, Armor...),
               then freeze it. Preset slots F1-F6, INSERT hide/show, END exit.
             - **VR Companion Mode**: topmost window + Xbox gamepad hotkeys (D-Pad / X / Y toggle slots, Start hide/show, Back VR mode) while in-headset.
+            - **Fly Mode (F7)** in both versions: Space up / Ctrl-C down, configurable speed. External: find Player Y via the F2-overlay XYZ scan. BepInEx plugin: flies the player root found from the camera hierarchy.
+            - **`BepInEx/plugins/TheForestTrainer.dll`** - copy-file BepInEx 5 plugin alternative (same cheats F1-F7, config in `BepInEx/config/jovanrgb.theforesttrainer.cfg`). Copy it into your game folder's `BepInEx/plugins/` - see `INSTALL-BepInEx.txt` in the zip. Requires a BepInEx pack in the game folder; plugin targets TheForest.exe (BepInEx Mono).
 
             ### Quick start
             1. Start The Forest (or The Forest VR via SteamVR) and load a save.

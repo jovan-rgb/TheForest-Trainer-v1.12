@@ -23,9 +23,11 @@ Release terbaru (zip + SHA256) ada di tab **Releases** repo ini.
 Isi zip:
 
 ```
-TheForestTrainer-v1.12.exe
+TheForestTrainer-v1.12.exe                 <- trainer external (Default + VR)
 profiles/v112-default.ini
 profiles/v112-vr.ini
+BepInEx/plugins/TheForestTrainer.dll       <- plugin BepInEx (copy-file, TheForest.exe)
+INSTALL-BepInEx.txt                        <- cara pasang plugin-nya
 README.md / CHANGELOG.md / LICENSE
 ```
 
@@ -113,9 +115,20 @@ Trainer ini **bukan** mod copy-file. Sistemnya beda:
 | Uninstall | Hapus folder trainer saja | Hapus file dari folder game / `Verify integrity` di Steam |
 
 Jadi kalau yang kamu maksud "pasang di BepInEx pack pakai copy file", itu
-jalur lain yang tidak dipakai trainer ini — trainer ini sengaja external
-supaya tidak menyentuh file game sama sekali dan tetap jalan di VR.
-Versi plugin DLL BepInEx terpisah tidak termasuk di rilis ini.
+jalur lain yang tidak dipakai trainer external ini — trainer external
+sengaja tidak menyentuh file game sama sekali dan tetap jalan di VR.
+
+Tapi rilis ini sekarang menyediakan **kedua versi**: selain exe external,
+ada juga **`BepInEx/plugins/TheForestTrainer.dll`** — plugin BepInEx 5
+(copy-file) dengan cheat yang sama (F1–F7: God, Stamina, Hunger, Thirst,
+Sanity, Armor, Fly), diatur lewat
+`BepInEx/config/jovanrgb.theforesttrainer.cfg`. Pasangnya persis sistem
+copy-file di atas: copy DLL itu ke folder game
+`...\The Forest\BepInEx\plugins\`, jalankan game lewat Steam.
+Detailnya ada di `INSTALL-BepInEx.txt` di dalam zip rilis.
+Plugin ini menargetkan `TheForest.exe` (BepInEx Mono); untuk VR tetap
+pakai trainer external di atas, yang memang dibuat attach ke
+`TheForestVR.exe`.
 
 ## Cara pakai
 

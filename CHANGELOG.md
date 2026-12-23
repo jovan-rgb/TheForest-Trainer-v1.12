@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.12.2
+
+- **Versi plugin BepInEx (copy-file)**: `BepInEx/plugins/TheForestTrainer.dll`
+  di dalam zip rilis — copy ke `The Forest\BepInEx\plugins\`, dimuat BepInEx
+  saat game start. Cheat sama (F1 God, F2 Stamina, F3 Hunger, F4 Thirst,
+  F5 Sanity, F6 Armor, F7 Fly), nilai & kecepatan Fly diatur di
+  `BepInEx/config/jovanrgb.theforesttrainer.cfg`. Plugin membaca
+  `PlayerStats`/input/player lewat reflection, jadi di-compile di CI tanpa
+  file game proprietari (referensi BepInEx resmi + stub UnityEngine
+  compile-time yang tidak ikut di-ship). Target `TheForest.exe` (BepInEx
+  Mono); VR tetap lewat trainer external.
+- `INSTALL-BepInEx.txt` di zip rilis berisi langkah pasang copy-file.
+
 ## v1.12.1
 
 - **Fly Mode (F7)**: temukan alamat Player Y dari koordinat overlay F2 game
