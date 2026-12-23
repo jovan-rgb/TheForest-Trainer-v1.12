@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.12.5
+
+- **Add Item (bisa pilih item)**: plugin BepInEx — config
+  `Items.AddItemId`/`AddItemAmount` + hotkey `F10`, memanggil
+  `PlayerInventory.AddItem(id, amount, ...)` yang sama dengan console
+  `additem`, nama divalidasi dari `ItemDatabase` game. Trainer external —
+  dropdown ±230 item (nama + ID) dan tombol Add Item yang mengetik
+  `additem <id>` ke dev console game (perlu Allow Cheats +
+  `developermodeon`, ada checkbox gate di UI).
+
 ## v1.12.4
 
 - **Build No Resource + Instant Build (BuildHack)**: memakai flag game

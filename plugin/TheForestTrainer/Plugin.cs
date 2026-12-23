@@ -21,7 +21,7 @@ using UnityEngine;
 
 namespace TheForestTrainer
 {
-    [BepInPlugin("jovanrgb.theforesttrainer", "The Forest Trainer (BepInEx)", "1.12.4")]
+    [BepInPlugin("jovanrgb.theforesttrainer", "The Forest Trainer (BepInEx)", "1.12.5")]
     public class TheForestTrainerPlugin : BaseUnityPlugin
     {
         // ---------- config ----------
@@ -29,6 +29,7 @@ namespace TheForestTrainer
         private ConfigEntry<bool> _buildNoRes, _instantBuild;
         private ConfigEntry<float> _godVal, _staminaVal, _hungerVal, _thirstVal, _sanityVal, _armorVal;
         private ConfigEntry<float> _flySpeed;
+        private ConfigEntry<int> _addItemId, _addItemAmount;
 
         // ---------- reflection caches ----------
         private Type _inputType, _keyCodeType, _statsType, _charControllerType;
@@ -50,6 +51,11 @@ namespace TheForestTrainer
         private bool _statsWarned;
         private bool _buildHackStateKnown;
         private bool _buildHackState;
+
+        // Add Item (selectable by ID in config, F10 to add)
+        private FieldInfo _inventoryField;
+        private Type _playerInvType, _itemDbType;
+        private MethodInfo _addItemMethod, _itemByIdMethod;
 
         private Transform _playerRoot;
         private Component _charController;
@@ -106,9 +112,13 @@ namespace TheForestTrainer
             _sanityVal = Config.Bind("Values", "Sanity", 100f, "Sanity freeze value");
             _armorVal = Config.Bind("Values", "Armor", 100f, "Armor freeze value");
             _flySpeed = Config.Bind("Fly", "Speed", 8f, "Fly speed in m/s (hotkey F7 toggles Fly)");
+            _addItemId = Config.Bind("Items", "AddItemId", 57,
+                "Item ID to add when pressing F10 (57=Stick). Full ID list: https://commands.gg/theforest/items");
+            _addItemAmount = Config.Bind("Items", "AddItemAmount", 0,
+                "Amount to add; 0 = fill to max like the dev-console additem command (game caps it to storage)");
 
             Logger.LogInfo("The Forest Trainer (BepInEx) loaded.");
-            Logger.LogInfo("Hotkeys: F1 God, F2 Stamina, F3 Hunger, F4 Thirst, F5 Sanity, F6 Armor, F7 Fly, F8 Build No Resource, F9 Instant Build.");
+            Logger.LogInfo("Hotkeys: F1 God, F2 Stamina, F3 Hunger, F4 Thirst, F5 Sanity, F6 Armor, F7 Fly, F8 Build No Resource, F9 Instant Build, F10 Add Item (Items.AddItemId in config).");
             Logger.LogInfo("Fly keys while flying: Space up, LeftCtrl/C down. Close the dev console (F1) before using hotkeys.");
             InitInputReflection();
             InitGameTypes();
@@ -133,6 +143,7 @@ namespace TheForestTrainer
             if (KeyDown("F7")) ToggleFly();
             if (KeyDown("F8")) Toggle(_buildNoRes, "Build: No Resource");
             if (KeyDown("F9")) Toggle(_instantBuild, "Build: Instant Build");
+            if (KeyDown("F10")) AddConfiguredItem();
 
             if (_flyOn) FlyStep();
 
@@ -375,6 +386,125 @@ namespace TheForestTrainer
                 }
             }
             return null;
+        }
+
+        // ================= add item (selectable by ID) =================
+        // Same call the dev-console `additem <id>` makes:
+        // LocalPlayer.Inventory.AddItem(itemId, amount, false, false, null)
+        private object ResolveInventory()
+        {
+            if (_inventoryField == null)
+            {
+                Type lp = FindTypeByName("LocalPlayer");
+                if (lp != null)
+                    _inventoryField = lp.GetField("Inventory",
+                        BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            }
+            if (_inventoryField != null)
+            {
+                try { object inv = _inventoryField.GetValue(null); if (inv != null) return inv; }
+                catch (Exception) { }
+            }
+            // Fallback: PlayerInventory component on the camera parent chain.
+            if (_playerInvType == null) _playerInvType = FindTypeByName("PlayerInventory");
+            Camera cam = Camera.main;
+            if (_playerInvType != null && cam != null)
+            {
+                Transform t = cam.transform;
+                for (int i = 0; i < 8 && t != null; i++)
+                {
+                    GameObject go = t.gameObject;
+                    if (go != null)
+                    {
+                        Component c = go.GetComponent(_playerInvType);
+                        if (c != null) return c;
+                    }
+                    t = t.parent;
+                }
+            }
+            return null;
+        }
+
+        private string ResolveItemName(int id, out bool dbChecked)
+        {
+            dbChecked = false;
+            if (_itemDbType == null) _itemDbType = FindTypeByName("ItemDatabase");
+            if (_itemDbType == null) return null;
+            if (_itemByIdMethod == null)
+                _itemByIdMethod = _itemDbType.GetMethod("ItemById",
+                    BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic,
+                    null, new[] { typeof(int) }, null);
+            if (_itemByIdMethod == null) return null;
+            dbChecked = true;
+            try
+            {
+                object item = _itemByIdMethod.Invoke(null, new object[] { id });
+                if (item == null) return null;
+                FieldInfo nf = item.GetType().GetField("_name",
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                return nf != null ? nf.GetValue(item) as string : null;
+            }
+            catch (Exception) { return null; }  // invalid ID: ItemById throws
+        }
+
+        private void AddConfiguredItem()
+        {
+            int id = _addItemId != null ? _addItemId.Value : 57;
+            int amount = _addItemAmount != null ? _addItemAmount.Value : 0;
+            if (amount <= 0) amount = 100000;  // dev-console additem fills to storage cap
+
+            bool dbChecked;
+            string itemName = ResolveItemName(id, out dbChecked);
+            if (dbChecked && itemName == null)
+            {
+                Logger.LogWarning("AddItem: ID " + id + " not found in ItemDatabase - pick another ID in config (Items.AddItemId).");
+                return;
+            }
+
+            object inv = ResolveInventory();
+            if (inv == null)
+            {
+                Logger.LogWarning("AddItem: player inventory not found yet (load into a save first).");
+                return;
+            }
+            if (_addItemMethod == null)
+            {
+                Type invType = inv.GetType();
+                Type propsType = FindTypeByName("ItemProperties");
+                foreach (MethodInfo m in invType.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                {
+                    if (m.Name != "AddItem") continue;
+                    ParameterInfo[] ps = m.GetParameters();
+                    if (ps.Length == 5 && ps[0].ParameterType == typeof(int) && ps[1].ParameterType == typeof(int))
+                    {
+                        _addItemMethod = m;
+                        break;
+                    }
+                }
+                if (_addItemMethod == null && propsType != null)
+                {
+                    _addItemMethod = invType.GetMethod("AddItem",
+                        BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null,
+                        new[] { typeof(int), typeof(int), typeof(bool), typeof(bool), propsType }, null);
+                }
+            }
+            if (_addItemMethod == null)
+            {
+                Logger.LogWarning("AddItem: PlayerInventory.AddItem method not found on " + inv.GetType().Name + ".");
+                return;
+            }
+            try
+            {
+                object result = _addItemMethod.Invoke(inv, new object[] { id, amount, false, false, null });
+                bool ok = !(result is bool) || (bool)result;
+                Logger.LogInfo(ok
+                    ? "Added item '" + (itemName ?? ("#" + id)) + "' x" + amount + " (ID " + id + ")"
+                    : "AddItem returned false for ID " + id + " (storage full, or item cannot be added that way).");
+            }
+            catch (Exception e)
+            {
+                Logger.LogWarning("AddItem invoke failed for ID " + id + ": " + e.GetType().Name + " " + e.Message);
+            }
         }
 
         // ================= fly =================

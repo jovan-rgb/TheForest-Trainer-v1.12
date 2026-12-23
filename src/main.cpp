@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "core.hpp"
+#include "items.hpp"
 
 #ifdef _MSC_VER
 #pragma comment(lib, "psapi.lib")
@@ -64,7 +65,10 @@ enum CtrlId {
     IDC_SCANXYZ,
     IDC_USEFLYXYZ,
     IDC_USEFLYSEL,
-    IDC_TOGGLEFLY
+    IDC_TOGGLEFLY,
+    IDC_ITEMCOMBO,
+    IDC_CONSOLECHK,
+    IDC_ADDITEMBTN
 };
 
 // ---------------------------------------------------------------- state
@@ -125,6 +129,9 @@ static HWND g_flyYEdit = nullptr;
 static HWND g_flyZEdit = nullptr;
 static HWND g_flySpeedEdit = nullptr;
 static HWND g_flyToggleBtn = nullptr;
+static HWND g_itemCombo = nullptr;
+static HWND g_consoleChk = nullptr;
+static std::atomic<bool> g_consoleTyping{false};  // pauses hotkeys while typing additem
 
 static HANDLE g_proc = nullptr;
 static DWORD g_pid = 0;
@@ -1161,6 +1168,96 @@ static void RunFinderScan(bool first) {
     }).detach();
 }
 
+// ---------------------------------------------------------------- Add Item via dev console
+// The external trainer cannot call game methods, so it drives the game's
+// own dev console: focus the game window, open it with F1, type
+// "additem <id>", Enter, close it. Requires the dev console to be enabled
+// (Allow Cheats ON + 'developermodeon' typed at the title screen); the UI
+// checkbox gates this so keys are never typed into a normal game session.
+struct EnumWinCtx {
+    DWORD pid = 0;
+    HWND hwnd = nullptr;
+};
+
+static BOOL CALLBACK EnumWinProc(HWND h, LPARAM lp) {
+    EnumWinCtx* ctx = reinterpret_cast<EnumWinCtx*>(lp);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (pid == ctx->pid && IsWindowVisible(h) && GetWindowTextLengthA(h) > 0) {
+        ctx->hwnd = h;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static HWND FindGameWindow() {
+    EnumWinCtx ctx;
+    ctx.pid = g_pid;
+    EnumWindows(EnumWinProc, reinterpret_cast<LPARAM>(&ctx));
+    return ctx.hwnd;
+}
+
+static void SendVkDownUp(WORD vk, bool down) {
+    INPUT inp = {};
+    inp.type = INPUT_KEYBOARD;
+    inp.ki.wVk = vk;
+    inp.ki.wScan = static_cast<WORD>(MapVirtualKeyA(vk, MAPVK_VK_TO_VSC));
+    inp.ki.dwFlags = down ? 0 : KEYEVENTF_KEYUP;
+    SendInput(1, &inp, sizeof(inp));
+}
+
+static void TapVkConsole(WORD vk) {
+    SendVkDownUp(vk, true);
+    Sleep(60);
+    SendVkDownUp(vk, false);
+    Sleep(60);
+}
+
+static void TypeCharConsole(char c) {
+    SHORT ks = VkKeyScanA(c);
+    if (ks == 0) return;
+    WORD vk = static_cast<WORD>(LOWORD(ks));
+    bool needShift = (HIWORD(ks) & 1) != 0;
+    if (needShift) SendVkDownUp(VK_SHIFT, true);
+    SendVkDownUp(vk, true);
+    Sleep(35);
+    SendVkDownUp(vk, false);
+    if (needShift) SendVkDownUp(VK_SHIFT, false);
+    Sleep(35);
+}
+
+static void AddItemViaConsole(int itemId, const std::string& itemName) {
+    if (!g_proc) { Log("[Item] Not attached to the game yet."); return; }
+    if (g_consoleTyping.load()) { Log("[Item] Already sending a command..."); return; }
+    if (!g_consoleChk || SendMessageA(g_consoleChk, BM_GETCHECK, 0, 0) != BST_CHECKED) {
+        Log("[Item] Tick 'Dev console aktif (developermodeon)' first - the trainer will type into the game console.");
+        return;
+    }
+    HWND game = FindGameWindow();
+    if (!game) { Log("[Item] Game window not found."); return; }
+    g_consoleTyping.store(true);
+    std::thread([game, itemId, itemName]() {
+        SetForegroundWindow(game);
+        Sleep(350);
+        if (GetForegroundWindow() != game) {
+            Log("[Item] Could not focus the game window - click into the game, then try again.");
+            g_consoleTyping.store(false);
+            return;
+        }
+        TapVkConsole(VK_F1);  // open dev console
+        Sleep(450);
+        std::string cmd = "additem " + std::to_string(itemId);
+        for (char c : cmd) TypeCharConsole(c);
+        Sleep(120);
+        TapVkConsole(VK_RETURN);
+        Sleep(350);
+        TapVkConsole(VK_F1);  // close dev console
+        Log("[Item] Sent '" + cmd + "' (" + itemName + "). If nothing was added, check: "
+            "Options > Gameplay > Allow Cheats = ON, and 'developermodeon' typed at the title screen.");
+        g_consoleTyping.store(false);
+    }).detach();
+}
+
 // ---------------------------------------------------------------- XInput / hotkeys
 static void InitXInput() {
     const char* dlls[] = {"xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll"};
@@ -1218,6 +1315,7 @@ static bool KeyPressedEdge(int vk) {
 }
 
 static void PollHotkeys() {
+    if (g_consoleTyping.load()) return;  // keys are being typed into the game console
     if (KeyPressedEdge(VK_INSERT)) {
         g_windowVisible = !g_windowVisible;
         ShowWindow(g_hwnd, g_windowVisible ? SW_SHOW : SW_HIDE);
@@ -1350,16 +1448,36 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         g_flyToggleBtn = Make(hwnd, "BUTTON", "Toggle Fly (F7)", WS_CHILD | WS_VISIBLE, 580, 396, 180, 26, IDC_TOGGLEFLY);
         setFont(flyB1); setFont(flyB2); setFont(flyB3); setFont(g_flyToggleBtn);
 
-        Make(hwnd, "STATIC", "Log:", WS_CHILD | WS_VISIBLE, 10, 430, 60, 18, 0);
+        // ---- Add Item picker (selectable by name/ID) ----
+        Make(hwnd, "STATIC", "ADD ITEM - pilih item, lalu Add (command additem <id> via dev console game):",
+             WS_CHILD | WS_VISIBLE, 10, 430, 750, 18, 0);
+        g_itemCombo = Make(hwnd, "COMBOBOX", "", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
+                           10, 450, 330, 220, IDC_ITEMCOMBO);
+        for (int i = 0; i < kItemDefCount; ++i) {
+            char buf[160];
+            std::snprintf(buf, sizeof(buf), "[%d] %s", kItemDefs[i].id, kItemDefs[i].name);
+            SendMessageA(g_itemCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(buf));
+        }
+        SendMessageA(g_itemCombo, CB_SETCURSEL, 0, 0);
+        setFont(g_itemCombo);
+        g_consoleChk = Make(hwnd, "BUTTON", "Dev console aktif (developermodeon)",
+                            WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 350, 452, 250, 20, IDC_CONSOLECHK);
+        setFont(g_consoleChk);
+        HWND itemB = Make(hwnd, "BUTTON", "Add Item", WS_CHILD | WS_VISIBLE, 610, 450, 150, 26, IDC_ADDITEMBTN);
+        setFont(itemB);
+        Make(hwnd, "STATIC", "External: Options > Gameplay = Allow Cheats ON + ketik developermodeon di menu utama. Jumlah = penuh seperti console additem. Plugin BepInEx: atur Items.AddItemId di config lalu F10.",
+             WS_CHILD | WS_VISIBLE, 10, 480, 750, 18, 0);
+
+        Make(hwnd, "STATIC", "Log:", WS_CHILD | WS_VISIBLE, 10, 504, 60, 18, 0);
         g_log = Make(hwnd, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | ES_MULTILINE |
                                      ES_AUTOVSCROLL | ES_READONLY,
-                     10, 450, 750, 260, IDC_LOG);
+                     10, 524, 750, 260, IDC_LOG);
         setFont(g_log);
 
         HWND info = Make(hwnd, "STATIC",
                            "Hotkeys: INSERT show/hide | END exit | F1-F6 slots | F7 Fly | F8/F9 BuildHack | F10 VR mode   "
                            "Fly keys: SPACE up, CTRL/C down | VR gamepad: RB fly, LB BuildHack, A/B up/down",
-                           WS_CHILD | WS_VISIBLE, 10, 716, 750, 18, IDC_HOTKEYINFO);
+                           WS_CHILD | WS_VISIBLE, 10, 790, 750, 18, IDC_HOTKEYINFO);
         setFont(info);
 
         g_exeDir = ExeDir();
@@ -1377,6 +1495,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         Log("[Fly] In-game press F2 (dev overlay) and note X/Y/Z, type them in the FLY row, Scan XYZ.");
         Log("[Fly] Walk somewhere, update X/Y/Z, Scan again to refine to 1 candidate, Use as Fly Y, then F7.");
         Log("[Build] F8/F9 = BuildHack (No Resource + Instant Build, one shared game flag). VR mode is now F10.");
+        Log("[Item] Pilih item di ADD ITEM -> tick dev console aktif -> Add Item (needs Allow Cheats + developermodeon).");
         if (!g_xinputGetState)
             Log("[VR] XInput not loaded - gamepad hotkeys unavailable (keyboard F1..F6 still work).");
         SetTimer(hwnd, TIMER_ID, 150, nullptr);
@@ -1571,6 +1690,15 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case IDC_TOGGLEFLY:
             ToggleFly();
             break;
+        case IDC_ADDITEMBTN: {
+            int sel = static_cast<int>(SendMessageA(g_itemCombo, CB_GETCURSEL, 0, 0));
+            if (sel < 0 || sel >= kItemDefCount) {
+                Log("[Item] Pilih item dulu di kotak ADD ITEM.");
+                break;
+            }
+            AddItemViaConsole(kItemDefs[sel].id, kItemDefs[sel].name);
+            break;
+        }
         case IDC_ADDRESULT: {
             if (g_resultKind == 1) {  // POS list is showing: Add means "use as Fly Y"
                 SendMessageA(hwnd, WM_COMMAND, MAKEWPARAM(IDC_USEFLYXYZ, BN_CLICKED),
@@ -1645,7 +1773,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
 
     HWND hwnd = CreateWindowA(wc.lpszClassName, "The Forest Trainer v1.12 - Default + VR",
                               WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-                              CW_USEDEFAULT, CW_USEDEFAULT, 780, 775,
+                              CW_USEDEFAULT, CW_USEDEFAULT, 780, 850,
                               nullptr, nullptr, hInst, nullptr);
     if (!hwnd) return 1;
     ShowWindow(hwnd, nShow);

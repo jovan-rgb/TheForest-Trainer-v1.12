@@ -58,6 +58,9 @@ README.md / CHANGELOG.md / LICENSE
   yang sama (`Cheats.Creative`, seperti command console `buildhack`).
   `F8` Build No Resource, `F9` Instant Build; di external trainer keduanya
   menyalakan/mematikan flag yang sama (game memang hanya punya satu flag).
+- **Add Item (pilih item)**: dropdown ±230 item di trainer external
+  (command `additem <id>` lewat dev console game), atau config
+  `Items.AddItemId` + `F10` di plugin BepInEx.
 - Hotkey global: `INSERT` show/hide, `END` keluar, `F10` toggle VR mode
   (sebelumnya F9), `F7` Fly.
 
@@ -115,6 +118,28 @@ pengisian ingredient jadi sangat cepat saat tombol Build ditahan
   
   Setelah itu `F8`/`F9` (atau entry byte itu) menyalakan flag-nya;
   mematikannya menulis `0` lagi sehingga biaya resource normal kembali.
+
+## Add Item - pilih item (bukan cuma semua item)
+
+Item bisa **dipilih satu-satu pakai ID**, sama seperti command console
+game `additem <itemId>`:
+
+- **Plugin BepInEx**: atur `Items.AddItemId` dan `Items.AddItemAmount`
+  di `BepInEx/config/jovanrgb.theforesttrainer.cfg`, lalu tekan **`F10`**
+  in-game. Amount `0` = penuh seperti console `additem` (100000, game
+  yang membatasi sesuai storage). Nama item divalidasi dari database
+  game (`ItemDatabase`) dan ditulis ke log.
+- **Trainer external**: panel **ADD ITEM** berisi dropdown ±230 item
+  (nama + ID, dari tabel publik commands.gg/theforest/items). Pilih item,
+  tick **"Dev console aktif"**, klik **Add Item**. Trainer akan focus ke
+  window game, membuka dev console, mengetik `additem <id>`, Enter, lalu
+  menutup console. Syaratnya sama seperti memakai console sendiri:
+  *Options > Gameplay = Allow Cheats ON* dan ketik `developermodeon`
+  di menu utama. Jumlahnya selalu penuh seperti console `additem`.
+
+Ini beda dengan **Item Hack** (`itemhack on` di game: item yang sudah
+dimiliki minimal 1 tidak akan habis terpakai) dan beda dengan
+**addallitems** (semua item sekaligus).
 
 ## Aman dipakai di Steam?
 
