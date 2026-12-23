@@ -1,0 +1,9 @@
+build/
+dist/
+*.zip
+*.sha256
+trainer.ini
+*.user
+.vs/
+CMakeCache.txt
+CMakeFiles/

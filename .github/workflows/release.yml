@@ -1,0 +1,77 @@
+name: Release (tag v*)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure (CMake / Visual Studio, x64)
+        run: cmake -S . -B build -A x64 -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build trainer + tests
+        run: cmake --build build --config Release --parallel
+
+      - name: Run core unit tests
+        shell: pwsh
+        run: ./build/bin/Release/test_core.exe
+
+      - name: Package release zip + SHA256
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/profiles | Out-Null
+          Copy-Item build/bin/Release/TheForestTrainer-v1.12.exe dist/
+          Copy-Item profiles/*.ini dist/profiles/
+          Copy-Item README.md, CHANGELOG.md, LICENSE dist/ -ErrorAction SilentlyContinue
+          Compress-Archive -Path dist/* -DestinationPath TheForestTrainer-v1.12-windows.zip -Force
+          $h = Get-FileHash TheForestTrainer-v1.12-windows.zip -Algorithm SHA256
+          "$($h.Hash)  TheForestTrainer-v1.12-windows.zip" | Out-File -Encoding ascii TheForestTrainer-v1.12-windows.zip.sha256
+          Get-Content TheForestTrainer-v1.12-windows.zip.sha256
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: The Forest Trainer v1.12 (${{ github.ref_name }}) - Default + VR
+          fail_on_unmatched_files: true
+          files: |
+            TheForestTrainer-v1.12-windows.zip
+            TheForestTrainer-v1.12-windows.zip.sha256
+          body: |
+            ## The Forest Trainer v1.12 - Default + VR
+
+            External trainer for **The Forest v1.12** (Steam), compiled on GitHub Actions
+            (`windows-latest`, MSVC x64). Works with both executables:
+
+            - `TheForest.exe` - flat-screen profile (default)
+            - `TheForestVR.exe` - separate VR executable (PCVR profile)
+
+            ### Included
+            - `TheForestTrainer-v1.12.exe` - Win32 GUI trainer (no injection / no DX hooks, so SteamVR is not disturbed)
+            - `profiles/v112-default.ini` + `profiles/v112-vr.ini` - AOB / pointer-chain profiles (edit to add signatures)
+            - Built-in Cheat-Engine-style **Value Finder**: scan any stat (Health, Stamina, Hunger, Thirst, Sanity, Armor...),
+              then freeze it. Preset slots F1-F6, INSERT hide/show, END exit.
+            - **VR Companion Mode**: topmost window + Xbox gamepad hotkeys (D-Pad / X / Y toggle slots, Start hide/show, Back VR mode) while in-headset.
+
+            ### Quick start
+            1. Start The Forest (or The Forest VR via SteamVR) and load a save.
+            2. Run `TheForestTrainer-v1.12.exe` (as Administrator if attach fails).
+            3. Pick the matching profile (Default or VR), wait for "Attached".
+            4. Freeze each stat: First Scan its current value -> change it in-game -> Next Scan (Increased/Decreased) -> repeat to 1 result -> Add to freeze list -> set freeze value -> double-click / F-key to turn freeze ON.
+
+            Full tutorial: see `README.md` in this repo.
+
+            > Single-player/offline use only. Do not use to grief co-op partners. Use at your own risk; back up your save first.
+            > Verify integrity with the `.sha256` file of the zip.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

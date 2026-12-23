@@ -1,0 +1,47 @@
+name: Build (Windows)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure (CMake / Visual Studio, x64)
+        run: cmake -S . -B build -A x64 -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build trainer + tests
+        run: cmake --build build --config Release --parallel
+
+      - name: Run core unit tests
+        shell: pwsh
+        run: ./build/bin/Release/test_core.exe
+
+      - name: Package artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/profiles | Out-Null
+          Copy-Item build/bin/Release/TheForestTrainer-v1.12.exe dist/
+          Copy-Item profiles/*.ini dist/profiles/
+          Copy-Item README.md, CHANGELOG.md, LICENSE dist/ -ErrorAction SilentlyContinue
+          Compress-Archive -Path dist/* -DestinationPath TheForestTrainer-v1.12-windows.zip -Force
+          Get-FileHash TheForestTrainer-v1.12-windows.zip -Algorithm SHA256 | Format-List
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TheForestTrainer-v1.12-windows
+          path: |
+            TheForestTrainer-v1.12-windows.zip
+            dist/TheForestTrainer-v1.12.exe
+          if-no-files-found: error
